@@ -1,0 +1,95 @@
+from datetime import datetime, timezone
+from uuid import UUID
+
+import httpx
+from fastapi import HTTPException
+
+from .config import Settings
+
+
+class Store:
+    """Supabase PostgREST access as the signed-in user, so row-level security applies."""
+
+    def __init__(self, settings: Settings, token: str, user_id: str):
+        self.base = f"{settings.supabase_url.rstrip('/')}/rest/v1"
+        self.user_id = user_id
+        self.headers = {
+            "apikey": settings.supabase_anon_key,
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        }
+
+    async def _request(self, method: str, path: str, *, json=None, prefer: str | None = None):
+        headers = dict(self.headers)
+        if prefer:
+            headers["Prefer"] = prefer
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                r = await client.request(method, f"{self.base}{path}", headers=headers, json=json)
+        except httpx.HTTPError:
+            raise HTTPException(status_code=502, detail="Database unreachable")
+        if r.status_code >= 400:
+            raise HTTPException(status_code=502, detail="Database error")
+        return r.json() if r.content else None
+
+    async def get_profile(self) -> dict:
+        rows = await self._request("GET", "/bot_profiles?select=bot_name,instructions")
+        return rows[0] if rows else {"bot_name": "Averin", "instructions": ""}
+
+    async def save_profile(self, bot_name: str, instructions: str) -> dict:
+        rows = await self._request(
+            "POST",
+            "/bot_profiles?on_conflict=user_id",
+            json={
+                "user_id": self.user_id,
+                "bot_name": bot_name,
+                "instructions": instructions,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+            prefer="resolution=merge-duplicates,return=representation",
+        )
+        return {"bot_name": rows[0]["bot_name"], "instructions": rows[0]["instructions"]}
+
+    async def create_conversation(self, title: str) -> dict:
+        rows = await self._request(
+            "POST", "/conversations", json={"title": title}, prefer="return=representation"
+        )
+        return rows[0]
+
+    async def get_conversation(self, cid: UUID) -> dict | None:
+        rows = await self._request("GET", f"/conversations?id=eq.{cid}&select=id,title")
+        return rows[0] if rows else None
+
+    async def list_conversations(self) -> list[dict]:
+        return await self._request(
+            "GET", "/conversations?select=id,title,updated_at&order=updated_at.desc&limit=100"
+        )
+
+    async def list_messages(self, cid: UUID) -> list[dict]:
+        return await self._request(
+            "GET",
+            f"/messages?conversation_id=eq.{cid}&select=id,role,content,created_at&order=created_at.asc&limit=500",
+        )
+
+    async def recent_messages(self, cid: UUID, limit: int) -> list[dict]:
+        rows = await self._request(
+            "GET",
+            f"/messages?conversation_id=eq.{cid}&select=role,content&order=created_at.desc&limit={int(limit)}",
+        )
+        return list(reversed(rows))
+
+    async def add_message(self, cid: UUID | str, role: str, content: str) -> dict:
+        rows = await self._request(
+            "POST",
+            "/messages",
+            json={"conversation_id": str(cid), "role": role, "content": content},
+            prefer="return=representation",
+        )
+        return rows[0]
+
+    async def touch_conversation(self, cid: UUID | str) -> None:
+        await self._request(
+            "PATCH",
+            f"/conversations?id=eq.{cid}",
+            json={"updated_at": datetime.now(timezone.utc).isoformat()},
+        )
