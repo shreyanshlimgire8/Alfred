@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     supabase_anon_key: str
     ai_provider: str = "gemini"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     history_limit: int = 30
     # 0 = no limit. Each person normally runs their own backend, so the cap is off by default.
     daily_message_limit: int = 0
