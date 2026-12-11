@@ -9,11 +9,11 @@ from .auth import AuthedUser, current_user
 from .config import Settings, get_settings
 from .db import Store
 
-app = FastAPI(title="Averin API", version="0.1.0")
+app = FastAPI(title="Averin API", version="0.2.0")
 
 DEFAULT_BOT_NAME = "Averin"
 
-# user_id -> (day, count). In-memory and per-instance: fine for early use, see docs/ARCHITECTURE.md.
+# user_id -> (day, count). In-memory and per-instance; only used when daily_message_limit > 0.
 _usage: dict[str, tuple[date, int]] = {}
 
 
@@ -37,6 +37,8 @@ def build_system_prompt(profile: dict) -> str:
 
 
 def check_rate_limit(user_id: str, limit: int) -> None:
+    if limit <= 0:
+        return
     today = date.today()
     day, count = _usage.get(user_id, (today, 0))
     if day != today:
@@ -54,6 +56,15 @@ def make_title(message: str) -> str:
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/config")
+async def public_config(settings: Settings = Depends(get_settings)):
+    """Public connection details the app needs. The Supabase anon key is public by design."""
+    return {
+        "supabase_url": settings.supabase_url.rstrip("/"),
+        "supabase_anon_key": settings.supabase_anon_key,
+    }
 
 
 @app.get("/profile")

@@ -1,47 +1,51 @@
 # Averin architecture (Milestone 1)
 
-## Shape of the system
+## Self-hosted by design
+
+There is no central Averin server or database. Each person deploys their own copy:
 
 ```
-Android app (Kotlin/Compose)
-   |  1. sign in / sign up  -> Supabase Auth (email + password)
+Android app (generic APK)
+   |  0. user enters their backend address; app fetches GET /config
+   |  1. sign in / sign up  -> user's own Supabase Auth
    |  2. HTTPS + Bearer token
    v
-Backend (FastAPI)
-   |  verifies the token with Supabase Auth
+User's backend (FastAPI, e.g. on Vercel)
+   |  verifies the token with that Supabase project
    |  reads/writes data as the *user* (Supabase RLS applies)
-   |  calls the AI provider through an adapter
+   |  calls the AI provider through an adapter, with the owner's key
    v
-Supabase Postgres            Gemini (swappable)
+User's Supabase Postgres           Gemini (swappable)
 ```
 
-## Multi-user, per-user assistant
+Why: the project owner pays for and holds nothing for other people, free-tier limits are never shared, and each person's data and API key stay in accounts they control.
 
-The app is a normal multi-tenant app: anyone can install the APK and create an account.
+## Per-account assistant
 
-- `conversations`, `messages`, `bot_profiles` all carry `user_id` and have row-level security: `user_id = auth.uid()`.
-- The backend forwards the user's own JWT to Supabase, so even a backend bug cannot read another user's rows.
-- `bot_profiles` holds the customisation: assistant name and free-text personality/instructions. The backend builds the system prompt per request from it.
+`bot_profiles` holds the assistant name and personality text; the backend builds the system prompt from it on each request. `conversations`, `messages` and `bot_profiles` all have row-level security (`user_id = auth.uid()`), and the backend forwards the user's own JWT to Supabase, so even a backend bug cannot read another account's rows.
 
 ## Decisions and trade-offs
 
 | Decision | Why | Trade-off |
 |---|---|---|
-| Backend validates tokens by calling Supabase `/auth/v1/user` | Works with any Supabase key type, no secrets to manage | One extra network hop per request; can be replaced by local JWKS verification later |
-| Backend uses PostgREST with the user's JWT instead of a service key | RLS enforced by the database | Cannot do cross-user admin jobs (add a separate service-role path if ever needed) |
+| Bring-your-own backend + Supabase + key | No shared cost, no shared data | Setup takes ~15 minutes and three accounts; updates (new backend code, new SQL) are applied by each person |
+| App asks the backend for `/config` (Supabase URL + anon key) | User types one address instead of three values | Backend must be trusted (it receives the token anyway) |
+| HTTPS-only backend address | Android blocks cleartext by default | No plain-HTTP local testing from a phone |
+| Backend validates tokens via Supabase `/auth/v1/user` | Works with any Supabase key type | Extra network hop per request |
+| Backend uses PostgREST with the user's JWT | RLS enforced by the database | No cross-user admin jobs |
 | Provider adapter (`backend/app/ai`) | Model independence | Only Gemini implemented |
-| One shared server-side Gemini key with a per-user daily message cap | Users need no setup | In-memory cap resets on restart and is per-instance; move to a DB counter before a public launch |
-| Tokens stored in EncryptedSharedPreferences | Keys protected by Android Keystore | Rare device keystore bugs |
-| No Android SDK on the dev side; CI builds the APK | You only have a phone | Debug APK only until a signing key is set up |
+| Optional per-user daily cap (off by default) | Useful if one backend serves several people | In-memory, resets on restart and per serverless instance |
+| Tokens and server address in EncryptedSharedPreferences | Keys protected by Android Keystore | Rare device keystore bugs |
 
 ## Distribution
 
-The output is an Android APK. CI produces a **debug** APK for sideloading. For other people to install it easily you will later want a signed release build, either shared as a direct APK or published through Google Play.
+CI builds one generic APK that contains no secrets or server addresses. Pushing a tag like `v0.1.0` attaches it to a GitHub Release. It is currently a **debug** build: debug builds are signed with a key that CI regenerates, so installing a newer build over an older one can fail until the user uninstalls first. Fix before wider sharing: create a fixed release keystore and store it as a GitHub secret.
 
 ## Roadmap
 
-1. (this milestone) shell, auth, chat, persistence, per-user customisation
-2. Push-to-talk voice input + spoken replies
-3. Action approval flow + action log table
-4. Device integrations (contacts, dialler, notifications) behind explicit permissions and approvals
-5. Email, background work via WorkManager, wake word
+1. (this milestone) shell, setup, auth, chat, persistence, per-account customisation
+2. Fixed signing key + signed release APK
+3. Push-to-talk voice input + spoken replies
+4. Action approval flow + action log table
+5. Device integrations (contacts, dialler, notifications) behind explicit permissions and approvals
+6. Email, background work via WorkManager, wake word

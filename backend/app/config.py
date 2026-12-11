@@ -12,7 +12,8 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
     history_limit: int = 30
-    daily_message_limit: int = 100
+    # 0 = no limit. Each person normally runs their own backend, so the cap is off by default.
+    daily_message_limit: int = 0
 
 
 @lru_cache

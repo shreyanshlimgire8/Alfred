@@ -1,5 +1,6 @@
 package com.averin.app
 
+import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -74,8 +75,54 @@ fun AverinTheme(content: @Composable () -> Unit) {
 fun AverinApp(vm: AverinViewModel = viewModel()) {
     AverinTheme {
         Surface(Modifier.fillMaxSize()) {
-            if (vm.state.session == null) AuthScreen(vm) else ChatScreen(vm)
+            when {
+                vm.state.server == null -> SetupScreen(vm)
+                vm.state.session == null -> AuthScreen(vm)
+                else -> ChatScreen(vm)
+            }
         }
+    }
+}
+
+private fun hostOf(url: String?): String = url?.let { Uri.parse(it).host } ?: ""
+
+@Composable
+fun SetupScreen(vm: AverinViewModel) {
+    val s = vm.state
+    var url by rememberSaveable { mutableStateOf("") }
+
+    Column(
+        Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text("Averin", style = MaterialTheme.typography.displaySmall)
+        Text("Connect to your own server", style = MaterialTheme.typography.bodyLarge)
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "Averin runs on your own free backend and Supabase project, so your chats stay in your accounts. " +
+                "Set it up first (see the guide in the GitHub repository), then enter the backend address.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = { Text("Backend address") },
+            placeholder = { Text("https://my-averin.vercel.app") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        s.setupMessage?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, color = MaterialTheme.colorScheme.error)
+        }
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = { vm.connect(url) },
+            enabled = url.isNotBlank() && !s.setupBusy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (s.setupBusy) "Connecting..." else "Connect") }
     }
 }
 
@@ -122,6 +169,9 @@ fun AuthScreen(vm: AverinViewModel) {
         TextButton(onClick = { vm.signUp(email, password) }, enabled = ready, modifier = Modifier.fillMaxWidth()) {
             Text("Create account")
         }
+        Spacer(Modifier.height(16.dp))
+        Text("Server: ${hostOf(s.server?.backendUrl)}", style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = { vm.changeServer() }) { Text("Change server") }
     }
 }
 
@@ -153,6 +203,7 @@ fun ChatScreen(vm: AverinViewModel) {
                 Column(Modifier.padding(16.dp)) {
                     Text(s.profile.botName, style = MaterialTheme.typography.titleLarge)
                     Text(s.session?.email ?: "", style = MaterialTheme.typography.bodySmall)
+                    Text(hostOf(s.server?.backendUrl), style = MaterialTheme.typography.bodySmall)
                 }
                 TextButton(onClick = { showSettings = true; scope.launch { drawer.close() } }, modifier = Modifier.padding(horizontal = 8.dp)) {
                     Text("Customise assistant")

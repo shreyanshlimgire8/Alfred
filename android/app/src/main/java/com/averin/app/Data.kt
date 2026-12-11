@@ -20,6 +20,14 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
+/** The user's own deployment: their backend plus the Supabase project it reports. */
+@Serializable
+data class ServerConfig(
+    val backendUrl: String,
+    val supabaseUrl: String,
+    val supabaseAnonKey: String,
+)
+
 @Serializable
 data class Session(
     val accessToken: String,
@@ -75,7 +83,7 @@ object Http {
         try {
             client.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
         } catch (e: java.io.IOException) {
-            throw ApiException(0, "Network problem. Check your connection and try again.")
+            throw ApiException(0, "Network problem. Check the address and your connection, then try again.")
         }
     }
 }
@@ -97,21 +105,69 @@ class SessionStore(context: Context) {
         prefs.edit().putString("session", Http.json.encodeToString(session)).apply()
     }
 
+    /** Signs out but keeps the server address. */
     fun clear() {
-        prefs.edit().clear().apply()
+        prefs.edit().remove("session").apply()
+    }
+
+    fun loadServer(): ServerConfig? = prefs.getString("server", null)?.let {
+        runCatching { Http.json.decodeFromString<ServerConfig>(it) }.getOrNull()
+    }
+
+    fun saveServer(server: ServerConfig) {
+        prefs.edit().putString("server", Http.json.encodeToString(server)).apply()
+    }
+
+    /** Forgets the server and any sign-in tied to it. */
+    fun clearServer() {
+        prefs.edit().remove("server").remove("session").apply()
     }
 }
 
-/** Talks to Supabase Auth (GoTrue) over REST. */
-class AuthRepository {
-    private val base = BuildConfig.SUPABASE_URL.trimEnd('/')
+object ServerSetup {
+    /** Returns a clean https:// address without a trailing slash, or null if unusable. */
+    fun normalize(input: String): String? {
+        var u = input.trim().trimEnd('/')
+        if (u.isEmpty()) return null
+        if (!u.contains("://")) u = "https://$u"
+        return if (u.startsWith("https://") && u.length > 8) u else null
+    }
 
-    private fun post(path: String, body: String): Request =
-        Request.Builder()
-            .url("$base$path")
-            .header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+    /** Asks the user's backend for its public connection details. */
+    suspend fun fetch(input: String): ServerConfig {
+        val url = normalize(input)
+            ?: throw ApiException(0, "Enter an https:// address, for example https://my-averin.vercel.app")
+        val (code, text) = Http.execute(Request.Builder().url("$url/config").get().build())
+        if (code !in 200..299) {
+            throw ApiException(code, "That address did not answer like an Averin backend (HTTP $code).")
+        }
+        val o = try {
+            Http.json.parseToJsonElement(text).jsonObject
+        } catch (e: Exception) {
+            throw ApiException(0, "That address did not answer like an Averin backend.")
+        }
+        val supabaseUrl = o["supabase_url"]?.jsonPrimitive?.contentOrNull?.trimEnd('/')
+        val anonKey = o["supabase_anon_key"]?.jsonPrimitive?.contentOrNull
+        if (supabaseUrl.isNullOrBlank() || anonKey.isNullOrBlank() || !supabaseUrl.startsWith("https://")) {
+            throw ApiException(0, "The server is missing its Supabase settings.")
+        }
+        return ServerConfig(url, supabaseUrl, anonKey)
+    }
+}
+
+/** Talks to the user's Supabase Auth (GoTrue) over REST. */
+class AuthRepository(private val store: SessionStore) {
+    private fun server(): ServerConfig =
+        store.loadServer() ?: throw ApiException(0, "No server configured")
+
+    private fun post(path: String, body: String): Request {
+        val s = server()
+        return Request.Builder()
+            .url("${s.supabaseUrl}$path")
+            .header("apikey", s.supabaseAnonKey)
             .post(body.toRequestBody(Http.jsonMedia))
             .build()
+    }
 
     private fun credentials(email: String, password: String) = buildJsonObject {
         put("email", email)
@@ -153,9 +209,10 @@ class AuthRepository {
     }.getOrNull() ?: "Request failed"
 }
 
-/** Talks to the Averin backend with the user's access token, refreshing it when needed. */
+/** Talks to the user's Averin backend with their access token, refreshing it when needed. */
 class BackendRepository(private val auth: AuthRepository, private val store: SessionStore) {
-    private val base = BuildConfig.BACKEND_URL.trimEnd('/')
+    private fun base(): String =
+        (store.loadServer() ?: throw ApiException(401, "No server configured")).backendUrl
 
     private suspend fun validSession(): Session {
         var s = store.load() ?: throw ApiException(401, "Signed out")
@@ -174,7 +231,7 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
     ): T {
         val s = validSession()
         val builder = Request.Builder()
-            .url("$base$path")
+            .url("${base()}$path")
             .header("Authorization", "Bearer ${s.accessToken}")
         val requestBody = (body ?: "").toRequestBody(Http.jsonMedia)
         when (method) {

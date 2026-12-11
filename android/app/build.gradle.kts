@@ -5,10 +5,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-// Build settings come from environment variables (CI secrets) or gradle properties.
-fun cfg(name: String): String =
-    System.getenv(name) ?: (project.findProperty(name) as String?) ?: ""
-
 android {
     namespace = "com.averin.app"
     compileSdk = 35
@@ -18,16 +14,11 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1.0"
-
-        buildConfigField("String", "SUPABASE_URL", "\"${cfg("AVERIN_SUPABASE_URL")}\"")
-        buildConfigField("String", "SUPABASE_ANON_KEY", "\"${cfg("AVERIN_SUPABASE_ANON_KEY")}\"")
-        buildConfigField("String", "BACKEND_URL", "\"${cfg("AVERIN_BACKEND_URL")}\"")
+        versionName = "0.2.0"
     }
 
     buildFeatures {
         compose = true
-        buildConfig = true
     }
 
     compileOptions {

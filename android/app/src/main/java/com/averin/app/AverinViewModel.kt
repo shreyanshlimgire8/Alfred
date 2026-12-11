@@ -9,6 +9,9 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 
 data class UiState(
+    val server: ServerConfig? = null,
+    val setupBusy: Boolean = false,
+    val setupMessage: String? = null,
     val session: Session? = null,
     val authBusy: Boolean = false,
     val authMessage: String? = null,
@@ -23,29 +26,48 @@ data class UiState(
 
 class AverinViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SessionStore(app)
-    private val auth = AuthRepository()
+    private val auth = AuthRepository(store)
     private val backend = BackendRepository(auth, store)
 
-    private val configured = BuildConfig.SUPABASE_URL.isNotBlank() &&
-        BuildConfig.SUPABASE_ANON_KEY.isNotBlank() &&
-        BuildConfig.BACKEND_URL.isNotBlank()
-
-    var state by mutableStateOf(UiState(session = store.load()))
+    var state by mutableStateOf(initialState())
         private set
+
+    private fun initialState(): UiState {
+        val server = store.loadServer()
+        return UiState(server = server, session = if (server != null) store.load() else null)
+    }
 
     init {
         if (state.session != null) loadAccountData()
     }
+
+    // ---- server setup ----
+
+    fun connect(input: String) {
+        viewModelScope.launch {
+            state = state.copy(setupBusy = true, setupMessage = null)
+            try {
+                val cfg = ServerSetup.fetch(input)
+                store.saveServer(cfg)
+                state = state.copy(server = cfg, setupBusy = false)
+            } catch (e: Exception) {
+                state = state.copy(setupBusy = false, setupMessage = e.message ?: "Could not connect")
+            }
+        }
+    }
+
+    fun changeServer() {
+        store.clearServer()
+        state = UiState()
+    }
+
+    // ---- auth ----
 
     fun signIn(email: String, password: String) = authenticate { auth.signIn(email.trim(), password) }
 
     fun signUp(email: String, password: String) = authenticate { auth.signUp(email.trim(), password) }
 
     private fun authenticate(call: suspend () -> Session?) {
-        if (!configured) {
-            state = state.copy(authMessage = "This build is missing its server settings (see README).")
-            return
-        }
         viewModelScope.launch {
             state = state.copy(authBusy = true, authMessage = null)
             try {
@@ -65,8 +87,10 @@ class AverinViewModel(app: Application) : AndroidViewModel(app) {
 
     fun signOut(message: String? = null) {
         store.clear()
-        state = UiState(authMessage = message)
+        state = UiState(server = state.server, authMessage = message)
     }
+
+    // ---- data ----
 
     private fun loadAccountData() {
         loadConversations()
