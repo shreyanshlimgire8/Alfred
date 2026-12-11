@@ -33,6 +33,13 @@ alter table public.conversations enable row level security;
 alter table public.messages enable row level security;
 alter table public.bot_profiles enable row level security;
 
+-- Newer Supabase projects do not grant API access to new tables automatically.
+-- Signed-in users only (not anon); row-level security below limits them to their own rows.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.conversations to authenticated;
+grant select, insert, update, delete on public.messages to authenticated;
+grant select, insert, update, delete on public.bot_profiles to authenticated;
+
 drop policy if exists "own conversations" on public.conversations;
 create policy "own conversations" on public.conversations
   for all to authenticated
