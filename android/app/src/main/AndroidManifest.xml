@@ -6,7 +6,7 @@
     <application
         android:allowBackup="false"
         android:label="@string/app_name"
-        android:theme="@style/Theme.Averin">
+        android:theme="@style/Theme.Alfred">
         <activity
             android:name=".MainActivity"
             android:exported="true"

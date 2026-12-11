@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.averin.app"
+    namespace = "com.alfred.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.averin.app"
+        applicationId = "com.alfred.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

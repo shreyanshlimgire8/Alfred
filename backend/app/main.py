@@ -9,9 +9,9 @@ from .auth import AuthedUser, current_user
 from .config import Settings, get_settings
 from .db import Store
 
-app = FastAPI(title="Averin API", version="0.2.0")
+app = FastAPI(title="Alfred API", version="0.2.0")
 
-DEFAULT_BOT_NAME = "Averin"
+DEFAULT_BOT_NAME = "Alfred"
 
 # user_id -> (day, count). In-memory and per-instance; only used when daily_message_limit > 0.
 _usage: dict[str, tuple[date, int]] = {}

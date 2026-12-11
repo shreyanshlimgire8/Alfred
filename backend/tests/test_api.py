@@ -11,7 +11,7 @@ from app.config import Settings, get_settings
 class FakeStore:
     convs: dict = {}
     msgs: list = []
-    profile: dict = {"bot_name": "Averin", "instructions": ""}
+    profile: dict = {"bot_name": "Alfred", "instructions": ""}
 
     def __init__(self, *args, **kwargs):
         pass
@@ -54,7 +54,7 @@ class FakeProvider:
 @pytest.fixture(autouse=True)
 def setup(monkeypatch):
     FakeStore.convs, FakeStore.msgs = {}, []
-    FakeStore.profile = {"bot_name": "Averin", "instructions": ""}
+    FakeStore.profile = {"bot_name": "Alfred", "instructions": ""}
     main._usage.clear()
     monkeypatch.setattr(main, "Store", FakeStore)
     monkeypatch.setattr(main, "get_provider", lambda s: FakeProvider())

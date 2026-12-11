@@ -34,7 +34,7 @@ class Store:
 
     async def get_profile(self) -> dict:
         rows = await self._request("GET", "/bot_profiles?select=bot_name,instructions")
-        return rows[0] if rows else {"bot_name": "Averin", "instructions": ""}
+        return rows[0] if rows else {"bot_name": "Alfred", "instructions": ""}
 
     async def save_profile(self, bot_name: str, instructions: str) -> dict:
         rows = await self._request(

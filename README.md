@@ -1,4 +1,4 @@
-# Averin
+# Alfred
 
 An Android personal AI assistant that **you host yourself**. Nothing is shared: you bring your own free Supabase project, your own backend and your own Gemini API key, and the app simply connects to *your* server. Your chats, your assistant's name and personality, and your API key stay in accounts you control, and nobody else's usage touches your free-tier limits.
 
@@ -13,7 +13,7 @@ Status: **Milestone 1** - connect-to-your-server setup, Supabase sign-in, text c
 
 ### 1. Supabase (your database + login)
 1. Create a free project at supabase.com.
-2. Open **SQL Editor**, paste the contents of `supabase/schema.sql`, run it.
+2. Open **SQL Editor**, paste the contents of `supabase/schema.sql`, run it. (Connecting a project to GitHub does not run this file automatically.)
 3. For easiest testing: **Authentication > Providers > Email** and turn off *Confirm email*.
 4. From **Project Settings > API** copy the *Project URL* and the *anon public* key.
 
@@ -31,15 +31,15 @@ Create a free API key in Google AI Studio.
 
 Optional: `GEMINI_MODEL`, `DAILY_MESSAGE_LIMIT` (off by default; only useful if you share your backend with other people).
 
-One-tap version: [Deploy with Vercel](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fshreyanshlimgire8%2Faverin&root-directory=backend&env=SUPABASE_URL,SUPABASE_ANON_KEY,GEMINI_API_KEY)
+One-tap version: [Deploy with Vercel](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fshreyanshlimgire8%2Falfred&root-directory=backend&env=SUPABASE_URL,SUPABASE_ANON_KEY,GEMINI_API_KEY)
 
 Any host that runs a Docker container also works (`backend/Dockerfile`), for example Render. You do **not** need your own domain; the free `https://....vercel.app` address is fine. It must start with `https://`.
 
 ### 4. Install the app
-Download the latest APK from this repo's **Releases** page (or from the **Actions** tab, in the latest *CI* run, artifact `averin-debug-apk`), and install it on your phone.
+Download the latest APK from this repo's **Releases** page (or from the **Actions** tab, in the latest *CI* run, artifact `alfred-debug-apk`), and install it on your phone.
 
 ### 5. Connect
-Open the app, type your backend address (for example `https://my-averin.vercel.app`), tap **Connect**, then create an account. The app asks your backend for your Supabase address and public key automatically, so there is nothing else to type.
+Open the app, type your backend address (for example `https://my-alfred.vercel.app`), tap **Connect**, then create an account. The app asks your backend for your Supabase address and public key automatically, so there is nothing else to type.
 
 To use a different server later: sign out, then tap **Change server**.
 

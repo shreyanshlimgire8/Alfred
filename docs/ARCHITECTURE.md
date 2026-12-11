@@ -1,8 +1,8 @@
-# Averin architecture (Milestone 1)
+# Alfred architecture (Milestone 1)
 
 ## Self-hosted by design
 
-There is no central Averin server or database. Each person deploys their own copy:
+There is no central Alfred server or database. Each person deploys their own copy:
 
 ```
 Android app (generic APK)

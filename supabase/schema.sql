@@ -1,4 +1,4 @@
--- Averin schema. Run once in the Supabase SQL editor.
+-- Alfred schema. Run once in the Supabase SQL editor.
 create extension if not exists pgcrypto;
 
 create table if not exists public.conversations (
@@ -21,7 +21,7 @@ create table if not exists public.messages (
 -- One customised assistant per user.
 create table if not exists public.bot_profiles (
   user_id uuid primary key default auth.uid() references auth.users(id) on delete cascade,
-  bot_name text not null default 'Averin' check (char_length(bot_name) between 1 and 40),
+  bot_name text not null default 'Alfred' check (char_length(bot_name) between 1 and 40),
   instructions text not null default '' check (char_length(instructions) <= 2000),
   updated_at timestamptz not null default now()
 );
