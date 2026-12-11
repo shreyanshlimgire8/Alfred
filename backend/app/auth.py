@@ -1,3 +1,6 @@
+import base64
+import json
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -13,6 +16,20 @@ class AuthedUser:
     token: str
 
 
+# token -> (valid_until, user). Saves a round trip to Supabase on warm instances.
+_CACHE: dict[str, tuple[float, AuthedUser]] = {}
+_TTL_SECONDS = 300
+
+
+def _jwt_exp(token: str) -> float | None:
+    try:
+        payload = token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        return float(json.loads(base64.urlsafe_b64decode(payload))["exp"])
+    except Exception:
+        return None
+
+
 async def current_user(
     authorization: str = Header(default=""),
     settings: Settings = Depends(get_settings),
@@ -20,6 +37,12 @@ async def current_user(
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(status_code=401, detail="Missing bearer token")
+
+    now = time.time()
+    hit = _CACHE.get(token)
+    if hit and hit[0] > now:
+        return hit[1]
+
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             r = await client.get(
@@ -31,4 +54,11 @@ async def current_user(
     if r.status_code != 200:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
     data = r.json()
-    return AuthedUser(id=data["id"], email=data.get("email"), token=token)
+    user = AuthedUser(id=data["id"], email=data.get("email"), token=token)
+
+    exp = _jwt_exp(token)
+    valid_until = min(now + _TTL_SECONDS, exp) if exp else now + _TTL_SECONDS
+    if len(_CACHE) > 500:
+        _CACHE.clear()
+    _CACHE[token] = (valid_until, user)
+    return user

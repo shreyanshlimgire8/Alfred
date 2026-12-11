@@ -1,20 +1,34 @@
-from datetime import date
+import asyncio
+import json
+import logging
+import re
+from datetime import date, datetime
+from datetime import timezone as dt_timezone
+from typing import Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from .ai import ChatMessage, ProviderError, get_provider
+from .actions import TOOL_DECLARATIONS, validate_action
+from .ai import ChatMessage, ProviderError, TextDelta, ToolCall, get_provider
 from .auth import AuthedUser, current_user
 from .config import Settings, get_settings
 from .db import Store
 
-app = FastAPI(title="Alfred API", version="0.2.0")
+log = logging.getLogger("alfred")
+
+app = FastAPI(title="Alfred API", version="0.3.0")
 
 DEFAULT_BOT_NAME = "Alfred"
+ACTION_ONLY_REPLY = "Here is what I can do. Approve it below."
 
 # user_id -> (day, count). In-memory and per-instance; only used when daily_message_limit > 0.
 _usage: dict[str, tuple[date, int]] = {}
+
+_TIME_RE = re.compile(r"^[0-9T:+\-.Z ]{10,40}$")
+_TZ_RE = re.compile(r"^[A-Za-z0-9_/+\-]{1,64}$")
 
 
 class ProfileIn(BaseModel):
@@ -25,14 +39,31 @@ class ProfileIn(BaseModel):
 class ChatRequest(BaseModel):
     conversation_id: UUID | None = None
     message: str = Field(min_length=1, max_length=8000)
+    client_time: str | None = Field(default=None, max_length=40)
+    timezone: str | None = Field(default=None, max_length=64)
 
 
-def build_system_prompt(profile: dict) -> str:
+class DecisionIn(BaseModel):
+    status: Literal["approved", "rejected", "failed"]
+
+
+def build_system_prompt(profile: dict, client_time: str | None = None, tz: str | None = None) -> str:
     name = profile.get("bot_name") or DEFAULT_BOT_NAME
     prompt = f"You are {name}, a personal AI assistant. Be helpful, honest and concise."
     extra = (profile.get("instructions") or "").strip()
     if extra:
         prompt += f"\n\nThe user has customised you with these instructions:\n{extra}"
+    prompt += (
+        "\n\nYou can propose actions on the user's phone (alarms, timers, calls, texts, links, "
+        "searches, navigation, calendar events) with the provided tools. The user must approve each "
+        "action before anything happens, so never say it is already done; say briefly what you proposed. "
+        "Use a tool only when the user asks for something the phone can do."
+    )
+    if client_time and _TIME_RE.match(client_time):
+        prompt += f"\n\nThe user's current local date and time is {client_time}"
+        if tz and _TZ_RE.match(tz):
+            prompt += f" (timezone {tz})"
+        prompt += "."
     return prompt
 
 
@@ -53,6 +84,18 @@ def make_title(message: str) -> str:
     return title[:40] + ("..." if len(title) > 40 else "")
 
 
+def sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+async def store_dep(user: AuthedUser = Depends(current_user), settings: Settings = Depends(get_settings)):
+    store = Store(settings, user.token, user.id)
+    try:
+        yield store
+    finally:
+        await store.aclose()
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}
@@ -68,31 +111,31 @@ async def public_config(settings: Settings = Depends(get_settings)):
 
 
 @app.get("/profile")
-async def get_profile(user: AuthedUser = Depends(current_user), settings: Settings = Depends(get_settings)):
-    return await Store(settings, user.token, user.id).get_profile()
+async def get_profile(store: Store = Depends(store_dep)):
+    return await store.get_profile()
 
 
 @app.put("/profile")
-async def put_profile(
-    body: ProfileIn,
-    user: AuthedUser = Depends(current_user),
-    settings: Settings = Depends(get_settings),
-):
-    return await Store(settings, user.token, user.id).save_profile(body.bot_name.strip(), body.instructions.strip())
+async def put_profile(body: ProfileIn, store: Store = Depends(store_dep)):
+    return await store.save_profile(body.bot_name.strip(), body.instructions.strip())
 
 
 @app.get("/conversations")
-async def conversations(user: AuthedUser = Depends(current_user), settings: Settings = Depends(get_settings)):
-    return await Store(settings, user.token, user.id).list_conversations()
+async def conversations(store: Store = Depends(store_dep)):
+    return await store.list_conversations()
 
 
 @app.get("/conversations/{cid}/messages")
-async def conversation_messages(
-    cid: UUID,
-    user: AuthedUser = Depends(current_user),
-    settings: Settings = Depends(get_settings),
-):
-    return await Store(settings, user.token, user.id).list_messages(cid)
+async def conversation_messages(cid: UUID, store: Store = Depends(store_dep)):
+    return await store.list_messages(cid)
+
+
+@app.post("/actions/{action_id}/decision")
+async def decide_action(action_id: UUID, body: DecisionIn, store: Store = Depends(store_dep)):
+    row = await store.set_action_status(action_id, body.status)
+    if not row:
+        raise HTTPException(status_code=409, detail="Action not found or already decided")
+    return {"id": row["id"], "status": row["status"]}
 
 
 @app.post("/chat")
@@ -101,39 +144,97 @@ async def chat(
     user: AuthedUser = Depends(current_user),
     settings: Settings = Depends(get_settings),
 ):
+    """Streams the reply as server-sent events: meta, delta*, action*, done (or error)."""
+    check_rate_limit(user.id, settings.daily_message_limit)
+    received = datetime.now(dt_timezone.utc)
     store = Store(settings, user.token, user.id)
 
-    if req.conversation_id:
-        conv = await store.get_conversation(req.conversation_id)
-        if not conv:
-            raise HTTPException(status_code=404, detail="Conversation not found")
-    else:
-        conv = await store.create_conversation(make_title(req.message))
-
-    check_rate_limit(user.id, settings.daily_message_limit)
-
-    await store.add_message(conv["id"], "user", req.message)
-    history = await store.recent_messages(conv["id"], settings.history_limit)
-    profile = await store.get_profile()
-
     try:
+        if req.conversation_id:
+            conv, history, profile = await asyncio.gather(
+                store.get_conversation(req.conversation_id),
+                store.recent_messages(req.conversation_id, settings.history_limit),
+                store.get_profile(),
+            )
+            if not conv:
+                raise HTTPException(status_code=404, detail="Conversation not found")
+        else:
+            conv, profile = await asyncio.gather(
+                store.create_conversation(make_title(req.message)),
+                store.get_profile(),
+            )
+            history = []
+    except BaseException:
+        await store.aclose()
+        raise
+
+    return StreamingResponse(
+        _chat_events(req, settings, store, conv, history, profile, received),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _chat_events(req, settings, store, conv, history, profile, received):
+    try:
+        yield sse("meta", {"conversation_id": conv["id"], "title": conv["title"]})
+
+        messages = [ChatMessage(role=m["role"], content=m["content"]) for m in history]
+        messages.append(ChatMessage(role="user", content=req.message))
+        system_prompt = build_system_prompt(profile, req.client_time, req.timezone)
+
+        text_parts: list[str] = []
+        proposals: list[dict] = []
         provider = get_provider(settings)
-        reply = await provider.generate(
-            [ChatMessage(role=m["role"], content=m["content"]) for m in history],
-            build_system_prompt(profile),
+        async for ev in provider.stream(messages, system_prompt, TOOL_DECLARATIONS):
+            if isinstance(ev, TextDelta):
+                text_parts.append(ev.text)
+                yield sse("delta", {"text": ev.text})
+            elif isinstance(ev, ToolCall) and len(proposals) < 3:
+                valid = validate_action(ev.name, ev.args)
+                if valid:
+                    proposals.append(valid)
+
+        reply = "".join(text_parts).strip()
+        if not reply and not proposals:
+            raise ProviderError("The AI returned an empty answer. Try again.")
+        if not reply:
+            reply = ACTION_ONLY_REPLY
+
+        # Explicit timestamps: both rows go in one insert, and ordering must stay stable.
+        saved = await store.add_messages(
+            [
+                {"conversation_id": conv["id"], "role": "user", "content": req.message,
+                 "created_at": received.isoformat()},
+                {"conversation_id": conv["id"], "role": "assistant", "content": reply,
+                 "created_at": datetime.now(dt_timezone.utc).isoformat()},
+            ]
+        )
+        assistant = next(m for m in saved if m["role"] == "assistant")
+
+        if proposals:
+            rows = await store.add_actions(
+                [
+                    {"conversation_id": conv["id"], "message_id": assistant["id"], "name": p["name"],
+                     "args": p["args"], "summary": p["summary"]}
+                    for p in proposals
+                ]
+            )
+            for a in rows:
+                yield sse("action", {"id": a["id"], "name": a["name"], "args": a["args"],
+                                     "summary": a["summary"], "status": a.get("status", "proposed")})
+
+        yield sse(
+            "done",
+            {"message": {"id": assistant["id"], "role": "assistant", "content": reply,
+                         "created_at": assistant.get("created_at", "")}},
         )
     except ProviderError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-    saved = await store.add_message(conv["id"], "assistant", reply)
-    await store.touch_conversation(conv["id"])
-    return {
-        "conversation_id": conv["id"],
-        "title": conv["title"],
-        "message": {
-            "id": saved.get("id", ""),
-            "role": "assistant",
-            "content": reply,
-            "created_at": saved.get("created_at", ""),
-        },
-    }
+        yield sse("error", {"detail": str(e)})
+    except HTTPException as e:
+        yield sse("error", {"detail": str(e.detail)})
+    except Exception:
+        log.exception("chat stream failed")
+        yield sse("error", {"detail": "Something went wrong on the server"})
+    finally:
+        await store.aclose()

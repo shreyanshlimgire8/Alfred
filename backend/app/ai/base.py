@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Protocol
+from typing import AsyncIterator, Protocol
 
 
 class ProviderError(Exception):
@@ -12,5 +12,18 @@ class ChatMessage:
     content: str
 
 
+@dataclass
+class TextDelta:
+    text: str
+
+
+@dataclass
+class ToolCall:
+    name: str
+    args: dict
+
+
 class AIProvider(Protocol):
-    async def generate(self, messages: list[ChatMessage], system_prompt: str) -> str: ...
+    def stream(
+        self, messages: list[ChatMessage], system_prompt: str, tools: list[dict] | None = None
+    ) -> AsyncIterator[TextDelta | ToolCall]: ...

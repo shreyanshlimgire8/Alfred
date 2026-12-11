@@ -26,12 +26,29 @@ create table if not exists public.bot_profiles (
   updated_at timestamptz not null default now()
 );
 
+-- Actions Alfred proposes; the phone executes only after the user approves.
+create table if not exists public.actions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  message_id uuid not null references public.messages(id) on delete cascade,
+  name text not null,
+  args jsonb not null default '{}'::jsonb,
+  summary text not null,
+  status text not null default 'proposed' check (status in ('proposed', 'approved', 'rejected', 'failed')),
+  created_at timestamptz not null default now(),
+  decided_at timestamptz
+);
+
 create index if not exists messages_conversation_idx on public.messages (conversation_id, created_at);
 create index if not exists conversations_user_idx on public.conversations (user_id, updated_at desc);
+create index if not exists actions_message_idx on public.actions (message_id);
+create index if not exists actions_conversation_idx on public.actions (conversation_id);
 
 alter table public.conversations enable row level security;
 alter table public.messages enable row level security;
 alter table public.bot_profiles enable row level security;
+alter table public.actions enable row level security;
 
 -- Newer Supabase projects do not grant API access to new tables automatically.
 -- Signed-in users only (not anon); row-level security below limits them to their own rows.
@@ -39,6 +56,7 @@ grant usage on schema public to authenticated;
 grant select, insert, update, delete on public.conversations to authenticated;
 grant select, insert, update, delete on public.messages to authenticated;
 grant select, insert, update, delete on public.bot_profiles to authenticated;
+grant select, insert, update on public.actions to authenticated;
 
 drop policy if exists "own conversations" on public.conversations;
 create policy "own conversations" on public.conversations
@@ -63,3 +81,33 @@ create policy "own bot profile" on public.bot_profiles
   for all to authenticated
   using (user_id = (select auth.uid()))
   with check (user_id = (select auth.uid()));
+
+drop policy if exists "own actions" on public.actions;
+create policy "own actions" on public.actions
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (
+    user_id = (select auth.uid())
+    and exists (
+      select 1 from public.messages m
+      where m.id = message_id and m.user_id = (select auth.uid())
+    )
+  );
+
+-- Keeps conversations.updated_at fresh without an extra API call per message.
+create or replace function public.touch_conversation()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  update public.conversations set updated_at = now() where id = new.conversation_id;
+  return new;
+end;
+$$;
+revoke execute on function public.touch_conversation() from public, anon, authenticated;
+
+drop trigger if exists messages_touch_conversation on public.messages;
+create trigger messages_touch_conversation
+  after insert on public.messages
+  for each row execute function public.touch_conversation();

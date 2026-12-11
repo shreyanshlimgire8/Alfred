@@ -8,7 +8,11 @@ from .config import Settings
 
 
 class Store:
-    """Supabase PostgREST access as the signed-in user, so row-level security applies."""
+    """Supabase PostgREST access as the signed-in user, so row-level security applies.
+
+    One HTTP client per request, so the TLS connection is reused across calls.
+    Call aclose() when done.
+    """
 
     def __init__(self, settings: Settings, token: str, user_id: str):
         self.base = f"{settings.supabase_url.rstrip('/')}/rest/v1"
@@ -18,14 +22,17 @@ class Store:
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         }
+        self._client = httpx.AsyncClient(timeout=15)
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
 
     async def _request(self, method: str, path: str, *, json=None, prefer: str | None = None):
         headers = dict(self.headers)
         if prefer:
             headers["Prefer"] = prefer
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
-                r = await client.request(method, f"{self.base}{path}", headers=headers, json=json)
+            r = await self._client.request(method, f"{self.base}{path}", headers=headers, json=json)
         except httpx.HTTPError:
             raise HTTPException(status_code=502, detail="Database unreachable")
         if r.status_code >= 400:
@@ -68,7 +75,9 @@ class Store:
     async def list_messages(self, cid: UUID) -> list[dict]:
         return await self._request(
             "GET",
-            f"/messages?conversation_id=eq.{cid}&select=id,role,content,created_at&order=created_at.asc&limit=500",
+            f"/messages?conversation_id=eq.{cid}"
+            "&select=id,role,content,created_at,actions(id,name,args,summary,status)"
+            "&order=created_at.asc&limit=500",
         )
 
     async def recent_messages(self, cid: UUID, limit: int) -> list[dict]:
@@ -78,18 +87,18 @@ class Store:
         )
         return list(reversed(rows))
 
-    async def add_message(self, cid: UUID | str, role: str, content: str) -> dict:
+    async def add_messages(self, rows: list[dict]) -> list[dict]:
+        return await self._request("POST", "/messages", json=rows, prefer="return=representation")
+
+    async def add_actions(self, rows: list[dict]) -> list[dict]:
+        return await self._request("POST", "/actions", json=rows, prefer="return=representation")
+
+    async def set_action_status(self, action_id: UUID, status: str) -> dict | None:
+        """Only moves an action out of 'proposed'. Returns None if it was already decided."""
         rows = await self._request(
-            "POST",
-            "/messages",
-            json={"conversation_id": str(cid), "role": role, "content": content},
+            "PATCH",
+            f"/actions?id=eq.{action_id}&status=eq.proposed",
+            json={"status": status, "decided_at": datetime.now(timezone.utc).isoformat()},
             prefer="return=representation",
         )
-        return rows[0]
-
-    async def touch_conversation(self, cid: UUID | str) -> None:
-        await self._request(
-            "PATCH",
-            f"/conversations?id=eq.{cid}",
-            json={"updated_at": datetime.now(timezone.utc).isoformat()},
-        )
+        return rows[0] if rows else None

@@ -1,4 +1,4 @@
-from .base import AIProvider, ChatMessage, ProviderError
+from .base import AIProvider, ChatMessage, ProviderError, TextDelta, ToolCall
 from .gemini import GeminiProvider
 
 
@@ -8,4 +8,4 @@ def get_provider(settings) -> AIProvider:
     raise ProviderError(f"Unknown AI provider: {settings.ai_provider}")
 
 
-__all__ = ["AIProvider", "ChatMessage", "ProviderError", "get_provider"]
+__all__ = ["AIProvider", "ChatMessage", "ProviderError", "TextDelta", "ToolCall", "get_provider"]
