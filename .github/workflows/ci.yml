@@ -38,7 +38,17 @@ jobs:
           gradle-version: "8.10.2"
       - name: Build debug APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        shell: bash
+        run: |
+          set +e
+          gradle assembleDebug --no-daemon --console=plain 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # Surface the real error as a public annotation (raw logs need a login to read).
+            err=$( (grep -E '^e: ' build.log | head -12; grep -A12 -m1 'What went wrong' build.log) | sed 's/%/%25/g' | paste -sd '|' - | cut -c1-3500)
+            echo "::error title=Gradle build failed::${err}"
+            exit 1
+          fi
       - name: Rename APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk alfred.apk
       - uses: actions/upload-artifact@v4
