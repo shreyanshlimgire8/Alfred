@@ -1,4 +1,5 @@
 import json
+import time
 from typing import AsyncIterator
 
 import httpx
@@ -12,10 +13,17 @@ FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flas
 # The (model, with_search) combination that worked last time in this process; tried first next time.
 _working: tuple[str, bool] | None = None
 
+# Combinations that just failed, with the time (time.monotonic) until which they are skipped.
+# Web search in particular can be refused for a key (no quota, unsupported) while plain chat works.
+_blocked: dict[tuple[str, bool], float] = {}
+_BLOCK_NOT_FOUND = 3600.0
+_BLOCK_UNSUPPORTED = 600.0
+_BLOCK_RATE_LIMIT = 60.0
+
 
 def _google_message(body: bytes) -> str:
     try:
-        return str(json.loads(body)["error"]["message"])[:160]
+        return str(json.loads(body)["error"]["message"])[:200]
     except Exception:
         return ""
 
@@ -53,7 +61,9 @@ class GeminiProvider:
         if _working in order:
             order.remove(_working)
             order.insert(0, _working)
-        return order
+        now = time.monotonic()
+        live = [a for a in order if _blocked.get(a, 0.0) <= now]
+        return live or order  # if everything is blocked, just try everything again
 
     async def stream(
         self, messages: list[ChatMessage], system_prompt: str, tools: list[dict] | None = None
@@ -63,7 +73,8 @@ class GeminiProvider:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(60, connect=10), transport=self.transport
         ) as client:
-            for model, with_search in self._attempts():
+            for attempt in self._attempts():
+                model, with_search = attempt
                 url = (
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
                     ":streamGenerateContent?alt=sse"
@@ -74,19 +85,29 @@ class GeminiProvider:
                     async with client.stream(
                         "POST", url, json=payload, headers={"x-goog-api-key": self.api_key}
                     ) as r:
-                        if r.status_code == 404:
-                            continue  # model retired or unavailable for this key; try the next one
-                        if r.status_code == 429:
-                            raise ProviderError("The AI provider is rate-limiting requests. Try again shortly.")
                         if r.status_code >= 400:
                             detail = _google_message(await r.aread())
+                            if r.status_code == 404:
+                                # Model retired or unavailable for this key; try the next one.
+                                _blocked[attempt] = time.monotonic() + _BLOCK_NOT_FOUND
+                                continue
+                            if r.status_code == 429:
+                                # Quota can be refused per model and per tool (web search, for example),
+                                # so a different combination may still work.
+                                _blocked[attempt] = time.monotonic() + _BLOCK_RATE_LIMIT
+                                last_error = "The AI provider is rate-limiting requests" + (
+                                    f": {detail}" if detail else ". Try again shortly."
+                                )
+                                continue
                             if r.status_code == 400 and with_search:
-                                last_error = detail  # web search may be unsupported on this model
+                                # Web search combined with actions may be unsupported on this model.
+                                _blocked[attempt] = time.monotonic() + _BLOCK_UNSUPPORTED
+                                last_error = f"AI provider error (400): {detail}"
                                 continue
                             raise ProviderError(
                                 f"AI provider error ({r.status_code}){': ' + detail if detail else ''}"
                             )
-                        _working = (model, with_search)
+                        _working = attempt
                         async for line in r.aiter_lines():
                             if not line.startswith("data:"):
                                 continue
@@ -114,7 +135,7 @@ class GeminiProvider:
                     raise ProviderError("The AI provider returned no answer (it may have been blocked)")
                 return
         if last_error:
-            raise ProviderError(f"AI provider error (400): {last_error}")
+            raise ProviderError(last_error)
         raise ProviderError(
             "No Gemini model was available for this API key. Set GEMINI_MODEL to a current model name."
         )
