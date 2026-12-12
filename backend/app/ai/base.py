@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import AsyncIterator, Protocol
+from typing import AsyncIterator, Awaitable, Callable, Protocol
 
 
 class ProviderError(Exception):
@@ -19,11 +19,28 @@ class TextDelta:
 
 @dataclass
 class ToolCall:
+    """An action for the phone to run."""
+
     name: str
     args: dict
 
 
+@dataclass
+class Status:
+    """Progress note while the backend works, for example while it searches the web."""
+
+    text: str
+
+
+# Runs a server-side tool (web search) and returns its result for the model.
+ToolHandler = Callable[[str, dict], Awaitable[dict]]
+
+
 class AIProvider(Protocol):
     def stream(
-        self, messages: list[ChatMessage], system_prompt: str, tools: list[dict] | None = None
-    ) -> AsyncIterator[TextDelta | ToolCall]: ...
+        self,
+        messages: list[ChatMessage],
+        system_prompt: str,
+        tools: list[dict] | None = None,
+        tool_handler: ToolHandler | None = None,
+    ) -> AsyncIterator[TextDelta | ToolCall | Status]: ...

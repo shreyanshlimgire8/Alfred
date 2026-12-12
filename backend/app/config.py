@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     ai_provider: str = "gemini"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    # Web search for live answers (free key at app.tavily.com, no card). Without it Alfred cannot search.
+    tavily_api_key: str = ""
     history_limit: int = 30
     # 0 = no limit. Each person normally runs their own backend, so the cap is off by default.
     daily_message_limit: int = 0

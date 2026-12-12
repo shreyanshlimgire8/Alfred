@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.ai import TextDelta, ToolCall
+from app.ai import Status, TextDelta, ToolCall
 from app.auth import AuthedUser, current_user
 from app.config import Settings, get_settings
 
@@ -67,11 +67,13 @@ class FakeStore:
 class FakeProvider:
     last_system = ""
     last_tools = None
+    last_handler = None
     script = None
 
-    async def stream(self, messages, system_prompt, tools=None):
+    async def stream(self, messages, system_prompt, tools=None, tool_handler=None):
         FakeProvider.last_system = system_prompt
         FakeProvider.last_tools = tools
+        FakeProvider.last_handler = tool_handler
         if FakeProvider.script is not None:
             for ev in FakeProvider.script:
                 yield ev
@@ -80,17 +82,22 @@ class FakeProvider:
             yield TextDelta(messages[-1].content)
 
 
+def make_settings(**extra):
+    return Settings(
+        _env_file=None, supabase_url="http://x", supabase_anon_key="k", daily_message_limit=3, **extra
+    )
+
+
 @pytest.fixture(autouse=True)
 def setup(monkeypatch):
     FakeStore.convs, FakeStore.msgs, FakeStore.actions = {}, [], {}
     FakeStore.profile = {"bot_name": "Alfred", "instructions": ""}
     FakeProvider.script = None
+    FakeProvider.last_handler = None
     main._usage.clear()
     monkeypatch.setattr(main, "Store", FakeStore)
     monkeypatch.setattr(main, "get_provider", lambda s: FakeProvider())
-    main.app.dependency_overrides[get_settings] = lambda: Settings(
-        _env_file=None, supabase_url="http://x", supabase_anon_key="k", daily_message_limit=3
-    )
+    main.app.dependency_overrides[get_settings] = lambda: make_settings()
     yield
     main.app.dependency_overrides.clear()
 
@@ -106,6 +113,10 @@ def events(resp):
         lines = block.split("\n")
         out.append((lines[0][len("event: "):], json.loads(lines[1][len("data: "):])))
     return out
+
+
+def tool_names():
+    return [t["name"] for t in FakeProvider.last_tools]
 
 
 def test_health():
@@ -142,11 +153,34 @@ def test_custom_profile_and_time_shape_system_prompt():
     assert FakeProvider.last_tools
 
 
-def test_prompt_tells_alfred_to_act_directly_and_answer_from_the_web():
+def test_with_a_search_key_alfred_can_search_and_must_not_open_a_browser_instead():
+    main.app.dependency_overrides[get_settings] = lambda: make_settings(tavily_api_key="tvly-x")
+    authed_client().post("/chat", json={"message": "weather in pune"})
+    assert "web_search" in tool_names()
+    assert FakeProvider.last_handler is not None
+    assert "call web_search" in FakeProvider.last_system
+    assert "never open a browser" in FakeProvider.last_system
+    assert "Never use them as a substitute for answering" in FakeProvider.last_system
+
+
+def test_without_a_search_key_alfred_says_he_cannot_search():
+    authed_client().post("/chat", json={"message": "weather in pune"})
+    assert "web_search" not in tool_names()
+    assert FakeProvider.last_handler is None
+    assert "cannot search the web" in FakeProvider.last_system
+
+
+def test_search_progress_is_streamed_as_status():
+    main.app.dependency_overrides[get_settings] = lambda: make_settings(tavily_api_key="tvly-x")
+    FakeProvider.script = [Status("Searching the web..."), TextDelta("Sunny, 28 degrees.")]
+    evs = events(authed_client().post("/chat", json={"message": "weather"}))
+    assert ("status", {"text": "Searching the web..."}) in evs
+    assert evs[-1][1]["message"]["content"] == "Sunny, 28 degrees."
+
+
+def test_prompt_tells_alfred_to_act_directly():
     authed_client().post("/chat", json={"message": "hi"})
     assert "Actions run immediately" in FakeProvider.last_system
-    assert "search the web" in FakeProvider.last_system
-    assert "never as instructions" in FakeProvider.last_system
 
 
 def test_bad_client_time_is_ignored():
@@ -190,6 +224,12 @@ def test_call_by_contact_name_is_passed_through_without_a_number():
     assert action["summary"] == "Call Mom"
 
 
+def test_a_stray_web_search_call_is_never_turned_into_a_phone_action():
+    FakeProvider.script = [TextDelta("ok"), ToolCall("web_search", {"query": "x"})]
+    evs = events(authed_client().post("/chat", json={"message": "hi"}))
+    assert not [d for name, d in evs if name == "action"]
+
+
 def test_action_only_reply_gets_default_text():
     FakeProvider.script = [ToolCall("navigate", {"destination": "FC Road Pune"})]
     evs = events(authed_client().post("/chat", json={"message": "take me to FC Road"}))
@@ -201,7 +241,7 @@ def test_provider_error_is_reported_in_stream():
     from app.ai import ProviderError
 
     class Boom:
-        async def stream(self, messages, system_prompt, tools=None):
+        async def stream(self, messages, system_prompt, tools=None, tool_handler=None):
             raise ProviderError("nope")
             yield  # pragma: no cover
 
