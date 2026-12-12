@@ -1,7 +1,8 @@
-"""Actions Alfred may propose. The phone only executes them after the user approves.
+"""Actions Alfred can run on the phone. They run immediately; there is no approval step.
 
-Every proposal is validated here before it is stored, and the summary shown on the approval
-card is built from the validated arguments, never from model-written text.
+Every proposal is still validated here before it is stored or sent to the phone, and the summary
+shown in the chat is built from the validated arguments, never from model-written text.
+Contacts are resolved on the phone itself, so the address book never reaches the server.
 """
 
 import re
@@ -25,7 +26,7 @@ _I = {"type": "integer"}
 TOOL_DECLARATIONS = [
     _tool(
         "set_alarm",
-        "Set an alarm on the user's phone.",
+        "Set an alarm on the user's phone. It is set silently without opening the clock app.",
         {"hour": {**_I, "description": "0-23, 24-hour clock"}, "minute": {**_I, "description": "0-59"}, "label": _S},
         ["hour", "minute"],
     ),
@@ -36,20 +37,29 @@ TOOL_DECLARATIONS = [
         ["seconds"],
     ),
     _tool(
-        "dial",
-        "Open the phone dialer with a number filled in. The user presses call themselves.",
-        {"phone_number": _S, "contact_name": _S},
-        ["phone_number"],
+        "call",
+        "Place a phone call right now. Give contact_name for someone saved in the user's contacts "
+        "(for example Mom); the phone looks the number up. Only give phone_number if the user said it.",
+        {
+            "contact_name": {**_S, "description": "Name as the user said it, e.g. Mom"},
+            "phone_number": {**_S, "description": "Only if the user dictated a number"},
+        },
+        [],
     ),
     _tool(
         "send_sms",
-        "Prepare a text message in the messaging app. The user presses send themselves.",
-        {"phone_number": _S, "message": _S},
-        ["phone_number", "message"],
+        "Prepare a text message in the messaging app; the user presses send. Give contact_name for "
+        "someone saved in contacts, or phone_number if the user dictated one.",
+        {"contact_name": _S, "phone_number": _S, "message": _S},
+        ["message"],
     ),
     _tool("open_url", "Open a web page (https) in the browser.", {"url": _S}, ["url"]),
-    _tool("web_search", "Search the web in the browser.", {"query": _S}, ["query"]),
-    _tool("navigate", "Open maps for a place or address.", {"destination": _S}, ["destination"]),
+    _tool(
+        "navigate",
+        "Open maps with directions to a place or address. Maps shows the live travel time.",
+        {"destination": _S},
+        ["destination"],
+    ),
     _tool(
         "add_calendar_event",
         "Open the calendar with a new event filled in.",
@@ -91,11 +101,20 @@ def _text(args: dict, key: str, max_len: int, required: bool = False) -> str | N
     return v
 
 
-def _phone(args: dict) -> str:
-    v = _text(args, "phone_number", 20, required=True)
-    if not _PHONE.match(v):
+def _target(args: dict) -> tuple[dict, str]:
+    """A contact name and/or a phone number. Returns (clean args, label for the summary)."""
+    name = _text(args, "contact_name", 60)
+    number = _text(args, "phone_number", 20)
+    if number and not _PHONE.match(number):
         raise ValueError("phone_number")
-    return v
+    if not name and not number:
+        raise ValueError("target")
+    clean = {}
+    if name:
+        clean["contact_name"] = name
+    if number:
+        clean["phone_number"] = number
+    return clean, (name or number)
 
 
 def _dt(args: dict, key: str, required: bool) -> str | None:
@@ -133,17 +152,16 @@ def _set_timer(a: dict):
     return clean, f"Start a {_duration(seconds)} timer" + (f" ({label})" if label else "")
 
 
-def _dial(a: dict):
-    number = _phone(a)
-    name = _text(a, "contact_name", 60)
-    clean = {"phone_number": number, **({"contact_name": name} if name else {})}
-    return clean, f"Open the dialer for {name + ' ' if name else ''}({number})"
+def _call(a: dict):
+    clean, label = _target(a)
+    return clean, f"Call {label}"
 
 
 def _send_sms(a: dict):
-    number = _phone(a)
+    clean, label = _target(a)
     message = _text(a, "message", 500, required=True)
-    return {"phone_number": number, "message": message}, f'Prepare a text to {number}: "{message}"'
+    clean["message"] = message
+    return clean, f'Text {label}: "{message}"'
 
 
 def _open_url(a: dict):
@@ -152,11 +170,6 @@ def _open_url(a: dict):
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError("url")
     return {"url": url}, f"Open {url}"
-
-
-def _web_search(a: dict):
-    query = _text(a, "query", 200, required=True)
-    return {"query": query}, f'Search the web for "{query}"'
 
 
 def _navigate(a: dict):
@@ -180,10 +193,9 @@ def _add_event(a: dict):
 _VALIDATORS = {
     "set_alarm": _set_alarm,
     "set_timer": _set_timer,
-    "dial": _dial,
+    "call": _call,
     "send_sms": _send_sms,
     "open_url": _open_url,
-    "web_search": _web_search,
     "navigate": _navigate,
     "add_calendar_event": _add_event,
 }
