@@ -214,6 +214,14 @@ fun ChatScreen(vm: AlfredViewModel) {
         }
     }
 
+    // Alfred asks for contacts / call permission the first time an action needs it.
+    val actionPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        vm.onPermissionsResult()
+    }
+    LaunchedEffect(s.pendingPermissions) {
+        if (s.pendingPermissions.isNotEmpty()) actionPermissionLauncher.launch(s.pendingPermissions.toTypedArray())
+    }
+
     // The list is reversed (newest at the bottom, growing upward), so it stays pinned while streaming.
     LaunchedEffect(s.messages.size) { listState.scrollToItem(0) }
 
@@ -277,9 +285,7 @@ fun ChatScreen(vm: AlfredViewModel) {
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(s.messages.asReversed()) { m ->
-                        Bubble(m, onApprove = { vm.approve(it) }, onReject = { vm.reject(it) })
-                    }
+                    items(s.messages.asReversed()) { m -> Bubble(m, s.actionNotes) }
                     if (s.messages.isEmpty()) {
                         item { Text("Say hello to ${s.profile.botName}.", style = MaterialTheme.typography.bodyLarge) }
                     }
@@ -301,7 +307,7 @@ fun ChatScreen(vm: AlfredViewModel) {
 }
 
 @Composable
-fun Bubble(m: ChatMessage, onApprove: (ActionItem) -> Unit, onReject: (ActionItem) -> Unit) {
+fun Bubble(m: ChatMessage, notes: Map<String, String>) {
     val mine = m.role == "user"
     Column(
         Modifier.fillMaxWidth(),
@@ -317,31 +323,33 @@ fun Bubble(m: ChatMessage, onApprove: (ActionItem) -> Unit, onReject: (ActionIte
                 Text(if (m.content.isEmpty()) "..." else m.content, Modifier.padding(12.dp))
             }
         }
-        m.actions.forEach { a ->
-            ActionCard(a, onApprove = { onApprove(a) }, onReject = { onReject(a) })
-        }
+        m.actions.forEach { a -> ActionChip(a, notes[a.id]) }
     }
 }
 
+/** What Alfred did on the phone, and whether it worked. Actions run without asking. */
 @Composable
-fun ActionCard(a: ActionItem, onApprove: () -> Unit, onReject: () -> Unit) {
+fun ActionChip(a: ActionItem, note: String?) {
+    val failed = a.status == "failed"
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         modifier = Modifier.widthIn(max = 320.dp),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(a.summary, style = MaterialTheme.typography.bodyMedium)
-            when (a.status) {
-                "proposed" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onApprove) { Text("Approve") }
-                    TextButton(onClick = onReject) { Text("Dismiss") }
-                }
-                "running" -> Text("Working...", style = MaterialTheme.typography.labelMedium)
-                "approved" -> Text("Done", style = MaterialTheme.typography.labelMedium)
-                "rejected" -> Text("Dismissed", style = MaterialTheme.typography.labelMedium)
-                else -> Text("Failed", style = MaterialTheme.typography.labelMedium)
+            val status = when (a.status) {
+                "running" -> "Working..."
+                "done", "approved" -> "Done"
+                "failed" -> note ?: "Failed"
+                "rejected" -> "Dismissed"
+                else -> "Not run"
             }
+            Text(
+                status,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSecondaryContainer,
+            )
         }
     }
 }

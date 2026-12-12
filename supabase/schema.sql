@@ -26,7 +26,9 @@ create table if not exists public.bot_profiles (
   updated_at timestamptz not null default now()
 );
 
--- Actions Alfred proposes; the phone executes only after the user approves.
+-- Actions Alfred ran on the phone, with the result the phone reported (audit trail).
+-- 'proposed' = sent to the phone, not yet reported; 'done'/'failed' = reported by the phone.
+-- 'approved'/'rejected' only exist for rows made by older app versions.
 create table if not exists public.actions (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
@@ -35,10 +37,14 @@ create table if not exists public.actions (
   name text not null,
   args jsonb not null default '{}'::jsonb,
   summary text not null,
-  status text not null default 'proposed' check (status in ('proposed', 'approved', 'rejected', 'failed')),
+  status text not null default 'proposed',
   created_at timestamptz not null default now(),
   decided_at timestamptz
 );
+alter table public.actions drop constraint if exists actions_status_check;
+alter table public.actions
+  add constraint actions_status_check
+  check (status in ('proposed', 'done', 'failed', 'approved', 'rejected'));
 
 create index if not exists messages_conversation_idx on public.messages (conversation_id, created_at);
 create index if not exists conversations_user_idx on public.conversations (user_id, updated_at desc);

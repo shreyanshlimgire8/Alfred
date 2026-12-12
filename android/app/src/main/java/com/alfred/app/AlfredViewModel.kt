@@ -1,6 +1,7 @@
 package com.alfred.app
 
 import android.app.Application
+import android.content.pm.PackageManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -34,6 +35,10 @@ data class UiState(
     val listening: Boolean = false,
     val partial: String = "",
     val speakReplies: Boolean = false,
+    /** Why an action failed, by action id. */
+    val actionNotes: Map<String, String> = emptyMap(),
+    /** Android permissions the UI should ask the user for right now. */
+    val pendingPermissions: List<String> = emptyList(),
 )
 
 class AlfredViewModel(app: Application) : AndroidViewModel(app) {
@@ -43,6 +48,12 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
 
     var state by mutableStateOf(UiState(booting = true))
         private set
+
+    /** Actions already started, so none can run twice. */
+    private val startedActions = mutableSetOf<String>()
+
+    /** Actions waiting for the user to grant a permission. */
+    private val awaitingPermission = LinkedHashMap<String, ActionItem>()
 
     private val voice = Voice(
         context = app,
@@ -215,7 +226,10 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
                     when (ev) {
                         is ChatEvent.Meta -> state = state.copy(activeId = ev.conversationId, title = ev.title)
                         is ChatEvent.Delta -> updateLast { it.copy(content = it.content + ev.text) }
-                        is ChatEvent.Action -> updateLast { it.copy(actions = it.actions + ev.item) }
+                        is ChatEvent.Action -> {
+                            updateLast { it.copy(actions = it.actions + ev.item) }
+                            runAction(ev.item)
+                        }
                         is ChatEvent.Done -> {
                             finalText = ev.message.content
                             updateLast { it.copy(id = ev.message.id, content = ev.message.content) }
@@ -241,7 +255,7 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---- actions ----
+    // ---- actions: they run as soon as Alfred decides ----
 
     private fun setActionStatus(id: String, status: String) {
         state = state.copy(
@@ -255,34 +269,63 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    fun approve(action: ActionItem) {
-        if (action.status != "proposed") return
-        setActionStatus(action.id, "running")
+    private fun missingPermissions(item: ActionItem): List<String> {
+        val ctx = getApplication<Application>()
+        return ActionExecutor.requiredPermissions(item.name, item.args)
+            .filter { ctx.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+            .distinct()
+    }
+
+    private fun runAction(item: ActionItem) {
+        if (!startedActions.add(item.id)) return
+        setActionStatus(item.id, "running")
+        val missing = missingPermissions(item)
+        if (missing.isNotEmpty()) {
+            awaitingPermission[item.id] = item
+            state = state.copy(pendingPermissions = (state.pendingPermissions + missing).distinct())
+            return
+        }
+        execute(item)
+    }
+
+    private fun execute(item: ActionItem) {
         viewModelScope.launch {
-            val problem = ActionExecutor.run(getApplication<Application>(), action.name, action.args)
-            val status = if (problem == null) "approved" else "failed"
-            setActionStatus(action.id, status)
-            if (problem != null) state = state.copy(error = problem)
-            try {
-                backend.decide(action.id, status)
+            val problem = try {
+                ActionExecutor.run(getApplication<Application>(), item.name, item.args)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // The action already ran on the phone; the audit record is best effort.
+                e.message ?: "The action failed."
+            }
+            finishAction(item, problem)
+        }
+    }
+
+    private fun finishAction(item: ActionItem, problem: String?) {
+        val status = if (problem == null) "done" else "failed"
+        setActionStatus(item.id, status)
+        if (problem != null) state = state.copy(actionNotes = state.actionNotes + (item.id to problem))
+        viewModelScope.launch {
+            try {
+                backend.decide(item.id, status)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The action itself already ran or failed on the phone; the audit record is best effort.
             }
         }
     }
 
-    fun reject(action: ActionItem) {
-        if (action.status != "proposed") return
-        setActionStatus(action.id, "rejected")
-        viewModelScope.launch {
-            try {
-                backend.decide(action.id, "rejected")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // best effort
+    /** Called by the UI after the user answered the permission dialog. */
+    fun onPermissionsResult() {
+        state = state.copy(pendingPermissions = emptyList())
+        val items = awaitingPermission.values.toList()
+        awaitingPermission.clear()
+        items.forEach { item ->
+            if (missingPermissions(item).isEmpty()) {
+                execute(item)
+            } else {
+                finishAction(item, "I need that permission to do this. You can allow it in Android settings.")
             }
         }
     }
