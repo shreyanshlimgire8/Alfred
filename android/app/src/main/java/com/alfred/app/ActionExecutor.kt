@@ -9,7 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
-import android.provider.ContactsContract
+import android.provider.ContactsContract.CommonDataKinds.Phone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -101,12 +101,11 @@ object ActionExecutor {
                 return@withContext null to "I need contacts permission to find \"$name\"."
             }
 
-            val phone = ContactsContract.CommonDataKinds.Phone
             val byName = LinkedHashMap<String, MutableList<String>>()
             context.contentResolver.query(
-                phone.CONTENT_URI,
-                arrayOf(phone.DISPLAY_NAME, phone.NUMBER),
-                "${phone.DISPLAY_NAME} LIKE ?",
+                Phone.CONTENT_URI,
+                arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER),
+                "${Phone.DISPLAY_NAME} LIKE ?",
                 arrayOf("%$name%"),
                 null,
             )?.use { c ->
