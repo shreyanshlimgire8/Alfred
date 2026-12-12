@@ -1,7 +1,11 @@
 package com.alfred.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,6 +30,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -33,6 +38,7 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -76,6 +82,7 @@ fun AlfredApp(vm: AlfredViewModel = viewModel()) {
     AlfredTheme {
         Surface(Modifier.fillMaxSize()) {
             when {
+                vm.state.booting -> BootScreen()
                 vm.state.server == null -> SetupScreen(vm)
                 vm.state.session == null -> AuthScreen(vm)
                 else -> ChatScreen(vm)
@@ -85,6 +92,17 @@ fun AlfredApp(vm: AlfredViewModel = viewModel()) {
 }
 
 private fun hostOf(url: String?): String = url?.let { Uri.parse(it).host } ?: ""
+
+@Composable
+fun BootScreen() {
+    Column(
+        Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Alfred", style = MaterialTheme.typography.displaySmall)
+    }
+}
 
 @Composable
 fun SetupScreen(vm: AlfredViewModel) {
@@ -179,14 +197,25 @@ fun AuthScreen(vm: AlfredViewModel) {
 @Composable
 fun ChatScreen(vm: AlfredViewModel) {
     val s = vm.state
+    val ctx = LocalContext.current
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var showSettings by remember { mutableStateOf(false) }
 
-    LaunchedEffect(s.messages.size) {
-        if (s.messages.isNotEmpty()) listState.animateScrollToItem(s.messages.lastIndex)
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.toggleMic() else vm.onMicDenied()
     }
+    val onMic: () -> Unit = {
+        if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            vm.toggleMic()
+        } else {
+            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // The list is reversed (newest at the bottom, growing upward), so it stays pinned while streaming.
+    LaunchedEffect(s.messages.size) { listState.scrollToItem(0) }
 
     if (showSettings) {
         BotSettingsDialog(
@@ -207,6 +236,14 @@ fun ChatScreen(vm: AlfredViewModel) {
                 }
                 TextButton(onClick = { showSettings = true; scope.launch { drawer.close() } }, modifier = Modifier.padding(horizontal = 8.dp)) {
                     Text("Customise assistant")
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Speak replies")
+                    Switch(checked = s.speakReplies, onCheckedChange = { vm.setSpeakReplies(it) })
                 }
                 Text("Chats", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(16.dp, 8.dp))
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -236,40 +273,88 @@ fun ChatScreen(vm: AlfredViewModel) {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     state = listState,
+                    reverseLayout = true,
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    items(s.messages.asReversed()) { m ->
+                        Bubble(m, onApprove = { vm.approve(it) }, onReject = { vm.reject(it) })
+                    }
                     if (s.messages.isEmpty()) {
                         item { Text("Say hello to ${s.profile.botName}.", style = MaterialTheme.typography.bodyLarge) }
                     }
-                    items(s.messages) { Bubble(it) }
-                    if (s.sending) item { Text("${s.profile.botName} is thinking...", style = MaterialTheme.typography.bodySmall) }
                 }
                 s.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp))
                 }
-                InputBar(botName = s.profile.botName, sending = s.sending, onSend = vm::send)
+                InputBar(
+                    botName = s.profile.botName,
+                    sending = s.sending,
+                    listening = s.listening,
+                    partial = s.partial,
+                    onSend = { vm.send(it) },
+                    onMic = onMic,
+                )
             }
         }
     }
 }
 
 @Composable
-fun Bubble(m: ChatMessage) {
+fun Bubble(m: ChatMessage, onApprove: (ActionItem) -> Unit, onReject: (ActionItem) -> Unit) {
     val mine = m.role == "user"
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.widthIn(max = 320.dp),
-        ) {
-            Text(m.content, Modifier.padding(12.dp))
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (m.content.isNotEmpty() || m.actions.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.widthIn(max = 320.dp),
+            ) {
+                Text(if (m.content.isEmpty()) "..." else m.content, Modifier.padding(12.dp))
+            }
+        }
+        m.actions.forEach { a ->
+            ActionCard(a, onApprove = { onApprove(a) }, onReject = { onReject(a) })
         }
     }
 }
 
 @Composable
-fun InputBar(botName: String, sending: Boolean, onSend: (String) -> Unit) {
+fun ActionCard(a: ActionItem, onApprove: () -> Unit, onReject: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.widthIn(max = 320.dp),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(a.summary, style = MaterialTheme.typography.bodyMedium)
+            when (a.status) {
+                "proposed" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onApprove) { Text("Approve") }
+                    TextButton(onClick = onReject) { Text("Dismiss") }
+                }
+                "running" -> Text("Working...", style = MaterialTheme.typography.labelMedium)
+                "approved" -> Text("Done", style = MaterialTheme.typography.labelMedium)
+                "rejected" -> Text("Dismissed", style = MaterialTheme.typography.labelMedium)
+                else -> Text("Failed", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+fun InputBar(
+    botName: String,
+    sending: Boolean,
+    listening: Boolean,
+    partial: String,
+    onSend: (String) -> Unit,
+    onMic: () -> Unit,
+) {
     var text by rememberSaveable { mutableStateOf("") }
     Row(
         Modifier.fillMaxWidth().padding(8.dp),
@@ -277,13 +362,17 @@ fun InputBar(botName: String, sending: Boolean, onSend: (String) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         OutlinedTextField(
-            value = text,
+            value = if (listening && partial.isNotEmpty()) partial else text,
             onValueChange = { text = it },
+            enabled = !listening,
             modifier = Modifier.weight(1f),
-            placeholder = { Text("Message $botName") },
+            placeholder = { Text(if (listening) "Listening..." else "Message $botName") },
             maxLines = 5,
         )
-        Button(onClick = { onSend(text); text = "" }, enabled = text.isNotBlank() && !sending) { Text("Send") }
+        FilledTonalButton(onClick = onMic, enabled = !sending) { Text(if (listening) "Stop" else "Mic") }
+        Button(onClick = { onSend(text); text = "" }, enabled = text.isNotBlank() && !sending && !listening) {
+            Text("Send")
+        }
     }
 }
 

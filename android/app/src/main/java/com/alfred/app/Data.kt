@@ -4,12 +4,17 @@ import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -18,6 +23,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** The user's own deployment: their backend plus the Supabase project it reports. */
@@ -43,25 +49,31 @@ data class ConversationSummary(
     @SerialName("updated_at") val updatedAt: String = "",
 )
 
+/** An action Alfred proposed. status: proposed, running (local only), approved, rejected, failed. */
+@Serializable
+data class ActionItem(
+    val id: String,
+    val name: String,
+    val args: JsonObject = JsonObject(emptyMap()),
+    val summary: String,
+    val status: String = "proposed",
+)
+
 @Serializable
 data class ChatMessage(
     val id: String = "",
     val role: String,
     val content: String,
     @SerialName("created_at") val createdAt: String = "",
+    val actions: List<ActionItem> = emptyList(),
 )
 
 @Serializable
 data class ChatRequest(
     @SerialName("conversation_id") val conversationId: String? = null,
     val message: String,
-)
-
-@Serializable
-data class ChatResponse(
-    @SerialName("conversation_id") val conversationId: String,
-    val title: String,
-    val message: ChatMessage,
+    @SerialName("client_time") val clientTime: String? = null,
+    val timezone: String? = null,
 )
 
 @Serializable
@@ -69,6 +81,14 @@ data class BotProfile(
     @SerialName("bot_name") val botName: String = "Alfred",
     val instructions: String = "",
 )
+
+sealed interface ChatEvent {
+    data class Meta(val conversationId: String, val title: String) : ChatEvent
+    data class Delta(val text: String) : ChatEvent
+    data class Action(val item: ActionItem) : ChatEvent
+    data class Done(val message: ChatMessage) : ChatEvent
+    data class Failure(val detail: String) : ChatEvent
+}
 
 class ApiException(val code: Int, message: String) : Exception(message)
 
@@ -79,48 +99,96 @@ object Http {
         .callTimeout(90, TimeUnit.SECONDS) // free hosting can take a while to wake up
         .build()
 
+    /** For streamed replies: no overall deadline, but fail if the stream goes quiet. */
+    val streamClient: OkHttpClient = client.newBuilder()
+        .callTimeout(0, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
     suspend fun execute(request: Request): Pair<Int, String> = withContext(Dispatchers.IO) {
         try {
             client.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             throw ApiException(0, "Network problem. Check the address and your connection, then try again.")
         }
     }
 }
 
-class SessionStore(context: Context) {
-    private val prefs = EncryptedSharedPreferences.create(
-        context,
-        "alfred_session",
-        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-    )
-
-    fun load(): Session? = prefs.getString("session", null)?.let {
-        runCatching { Http.json.decodeFromString<Session>(it) }.getOrNull()
+/** Encrypted storage, with everything cached in memory after the first read. */
+class SessionStore(private val context: Context) {
+    private val prefs by lazy {
+        EncryptedSharedPreferences.create(
+            context,
+            "alfred_session",
+            MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
     }
 
-    fun save(session: Session) {
-        prefs.edit().putString("session", Http.json.encodeToString(session)).apply()
+    private var session: Session? = null
+    private var sessionLoaded = false
+    private var server: ServerConfig? = null
+    private var serverLoaded = false
+
+    @Synchronized
+    fun load(): Session? {
+        if (!sessionLoaded) {
+            session = prefs.getString("session", null)?.let {
+                runCatching { Http.json.decodeFromString<Session>(it) }.getOrNull()
+            }
+            sessionLoaded = true
+        }
+        return session
+    }
+
+    @Synchronized
+    fun save(value: Session) {
+        session = value
+        sessionLoaded = true
+        prefs.edit().putString("session", Http.json.encodeToString(value)).apply()
     }
 
     /** Signs out but keeps the server address. */
+    @Synchronized
     fun clear() {
+        session = null
+        sessionLoaded = true
         prefs.edit().remove("session").apply()
     }
 
-    fun loadServer(): ServerConfig? = prefs.getString("server", null)?.let {
-        runCatching { Http.json.decodeFromString<ServerConfig>(it) }.getOrNull()
+    @Synchronized
+    fun loadServer(): ServerConfig? {
+        if (!serverLoaded) {
+            server = prefs.getString("server", null)?.let {
+                runCatching { Http.json.decodeFromString<ServerConfig>(it) }.getOrNull()
+            }
+            serverLoaded = true
+        }
+        return server
     }
 
-    fun saveServer(server: ServerConfig) {
-        prefs.edit().putString("server", Http.json.encodeToString(server)).apply()
+    @Synchronized
+    fun saveServer(value: ServerConfig) {
+        server = value
+        serverLoaded = true
+        prefs.edit().putString("server", Http.json.encodeToString(value)).apply()
     }
 
     /** Forgets the server and any sign-in tied to it. */
+    @Synchronized
     fun clearServer() {
+        server = null
+        serverLoaded = true
+        session = null
+        sessionLoaded = true
         prefs.edit().remove("server").remove("session").apply()
+    }
+
+    fun getFlag(key: String, default: Boolean): Boolean = prefs.getBoolean(key, default)
+
+    fun setFlag(key: String, value: Boolean) {
+        prefs.edit().putBoolean(key, value).apply()
     }
 }
 
@@ -248,19 +316,93 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
         Http.json.parseToJsonElement(text).jsonObject["detail"]?.jsonPrimitive?.contentOrNull
     }.getOrNull() ?: "Request failed"
 
+    /** Wakes the serverless backend so the first message is not slow. Failures are ignored. */
+    suspend fun warmUp() {
+        try {
+            Http.execute(Request.Builder().url("${base()}/health").get().build())
+        } catch (e: Exception) {
+            // best effort only
+        }
+    }
+
     suspend fun conversations(): List<ConversationSummary> =
         call("/conversations") { Http.json.decodeFromString(it) }
 
     suspend fun messages(conversationId: String): List<ChatMessage> =
         call("/conversations/$conversationId/messages") { Http.json.decodeFromString(it) }
 
-    suspend fun chat(conversationId: String?, message: String): ChatResponse =
-        call("/chat", "POST", Http.json.encodeToString(ChatRequest(conversationId, message))) {
-            Http.json.decodeFromString(it)
-        }
-
     suspend fun profile(): BotProfile = call("/profile") { Http.json.decodeFromString(it) }
 
     suspend fun saveProfile(profile: BotProfile): BotProfile =
         call("/profile", "PUT", Http.json.encodeToString(profile)) { Http.json.decodeFromString(it) }
+
+    suspend fun decide(actionId: String, status: String) {
+        val body = buildJsonObject { put("status", status) }.toString()
+        call("/actions/$actionId/decision", "POST", body) { }
+    }
+
+    /** Streams the reply as it is generated. */
+    fun chatStream(
+        conversationId: String?,
+        message: String,
+        clientTime: String,
+        timezone: String,
+    ): Flow<ChatEvent> = flow {
+        val s = validSession()
+        val body = Http.json.encodeToString(ChatRequest(conversationId, message, clientTime, timezone))
+        val request = Request.Builder()
+            .url("${base()}/chat")
+            .header("Authorization", "Bearer ${s.accessToken}")
+            .header("Accept", "text/event-stream")
+            .post(body.toRequestBody(Http.jsonMedia))
+            .build()
+        val response = try {
+            Http.streamClient.newCall(request).execute()
+        } catch (e: IOException) {
+            throw ApiException(0, "Network problem. Check your connection and try again.")
+        }
+        response.use { r ->
+            if (!r.isSuccessful) throw ApiException(r.code, detail(r.body?.string() ?: ""))
+            val source = r.body?.source() ?: throw ApiException(0, "Empty response from server")
+            var event = ""
+            val data = StringBuilder()
+            while (true) {
+                val line: String? = try {
+                    source.readUtf8Line()
+                } catch (e: IOException) {
+                    throw ApiException(0, "Connection lost while Alfred was replying.")
+                }
+                if (line == null) break
+                when {
+                    line.startsWith("event:") -> event = line.substring(6).trim()
+                    line.startsWith("data:") -> data.append(line.substring(5).trimStart())
+                    line.isEmpty() -> {
+                        if (event.isNotEmpty()) {
+                            val parsed = parseEvent(event, data.toString())
+                            if (parsed != null) emit(parsed)
+                        }
+                        event = ""
+                        data.setLength(0)
+                    }
+                }
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun parseEvent(name: String, data: String): ChatEvent? = try {
+        val o = Http.json.parseToJsonElement(data).jsonObject
+        when (name) {
+            "meta" -> ChatEvent.Meta(
+                o["conversation_id"]!!.jsonPrimitive.content,
+                o["title"]?.jsonPrimitive?.contentOrNull ?: "Chat",
+            )
+            "delta" -> ChatEvent.Delta(o["text"]?.jsonPrimitive?.contentOrNull ?: "")
+            "action" -> ChatEvent.Action(Http.json.decodeFromJsonElement<ActionItem>(o))
+            "done" -> ChatEvent.Done(Http.json.decodeFromJsonElement<ChatMessage>(o["message"]!!))
+            "error" -> ChatEvent.Failure(o["detail"]?.jsonPrimitive?.contentOrNull ?: "Something went wrong")
+            else -> null
+        }
+    } catch (e: Exception) {
+        null
+    }
 }

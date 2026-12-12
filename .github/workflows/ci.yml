@@ -21,7 +21,17 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
-      - run: pytest -q
+      - name: Run tests
+        shell: bash
+        run: |
+          set +e
+          pytest -q 2>&1 | tee test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            err=$(grep -E '^(FAILED|ERROR)|^E ' test.log | head -15 | sed 's/%/%25/g' | paste -sd '|' - | cut -c1-3000)
+            echo "::error title=Backend tests failed::${err}"
+            exit 1
+          fi
 
   android:
     runs-on: ubuntu-latest
@@ -36,25 +46,58 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
-      - name: Build debug APK
+
+      # Updates only install over an older build if both are signed with the same key.
+      # Put a permanent key in the ALFRED_KEYSTORE_B64 and ALFRED_KEYSTORE_PASSWORD secrets.
+      # Without them the build uses a throwaway key (fine for trying things out).
+      - name: Prepare signing key
+        shell: bash
+        env:
+          KS_B64: ${{ secrets.ALFRED_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ALFRED_KEYSTORE_PASSWORD }}
+        run: |
+          KS_PATH="$RUNNER_TEMP/alfred.jks"
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > "$KS_PATH"
+            PASS="$KS_PASS"
+          else
+            PASS="tmp$RANDOM$RANDOM$RANDOM"
+            keytool -genkeypair -keystore "$KS_PATH" -storetype PKCS12 -alias alfred \
+              -keyalg EC -groupname secp256r1 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" -dname "CN=Alfred temporary key"
+            echo "::warning title=Temporary signing key::No ALFRED_KEYSTORE secrets found, so this APK uses a throwaway key. Updating over an older install will require uninstalling first."
+          fi
+          echo "::add-mask::$PASS"
+          echo "ALFRED_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+          echo "ALFRED_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+
+      - name: Build release APK
         working-directory: android
         shell: bash
         run: |
           set +e
-          gradle assembleDebug --no-daemon --console=plain 2>&1 | tee build.log
+          gradle assembleRelease --no-daemon --console=plain 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
             # Surface the real error as a public annotation (raw logs need a login to read).
-            err=$( (grep -E '^e: ' build.log | head -12; grep -A12 -m1 'What went wrong' build.log) | sed 's/%/%25/g' | paste -sd '|' - | cut -c1-3500)
+            err=$( (grep -E '^e: |error:' build.log | head -12; grep -A12 -m1 'What went wrong' build.log) | sed 's/%/%25/g' | paste -sd '|' - | cut -c1-3500)
             echo "::error title=Gradle build failed::${err}"
             exit 1
           fi
-      - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk alfred.apk
+
+      - name: Name the APK and show its signing certificate
+        shell: bash
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk alfred.apk
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          CERT=$("$APKSIGNER" verify --print-certs alfred.apk 2>&1 | grep -m1 'SHA-256' || true)
+          echo "::notice title=APK signing certificate::${CERT}"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: alfred-debug-apk
+          name: alfred-apk
           path: alfred.apk
+
       - name: Attach APK to release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2

@@ -5,6 +5,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// CI provides the signing key through environment variables. Without them (local builds)
+// the release build is simply unsigned.
+val keystorePath: String? = System.getenv("ALFRED_KEYSTORE_PATH")
+
 android {
     namespace = "com.alfred.app"
     compileSdk = 35
@@ -13,8 +17,30 @@ android {
         applicationId = "com.alfred.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.2.0"
+        // Must increase with every build so a new APK can be installed over the old one.
+        versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
+        versionName = "0.3.0"
+    }
+
+    signingConfigs {
+        if (keystorePath != null) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ALFRED_KEYSTORE_PASSWORD")
+                keyAlias = "alfred"
+                keyPassword = System.getenv("ALFRED_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // R8 + resource shrinking: a release build is much smoother than a debug build.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     buildFeatures {

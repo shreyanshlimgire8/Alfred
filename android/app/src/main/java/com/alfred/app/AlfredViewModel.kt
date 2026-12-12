@@ -6,9 +6,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
 data class UiState(
+    val booting: Boolean = false,
     val server: ServerConfig? = null,
     val setupBusy: Boolean = false,
     val setupMessage: String? = null,
@@ -22,6 +31,9 @@ data class UiState(
     val messages: List<ChatMessage> = emptyList(),
     val sending: Boolean = false,
     val error: String? = null,
+    val listening: Boolean = false,
+    val partial: String = "",
+    val speakReplies: Boolean = false,
 )
 
 class AlfredViewModel(app: Application) : AndroidViewModel(app) {
@@ -29,16 +41,38 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
     private val auth = AuthRepository(store)
     private val backend = BackendRepository(auth, store)
 
-    var state by mutableStateOf(initialState())
+    var state by mutableStateOf(UiState(booting = true))
         private set
 
-    private fun initialState(): UiState {
-        val server = store.loadServer()
-        return UiState(server = server, session = if (server != null) store.load() else null)
-    }
+    private val voice = Voice(
+        context = app,
+        onText = { text ->
+            state = state.copy(listening = false, partial = "")
+            sendInternal(text, viaVoice = true)
+        },
+        onPartialText = { state = state.copy(partial = it) },
+        onListeningChanged = { on -> state = state.copy(listening = on, partial = if (on) state.partial else "") },
+        onProblem = { state = state.copy(listening = false, partial = "", error = it) },
+    )
 
     init {
-        if (state.session != null) loadAccountData()
+        // Reading encrypted storage can be slow, so keep it off the main thread.
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                Triple(store.loadServer(), store.load(), store.getFlag("speak", false))
+            }
+            val server = loaded.first
+            val session = if (server != null) loaded.second else null
+            state = UiState(server = server, session = session, speakReplies = loaded.third)
+            if (session != null) {
+                loadAccountData()
+                launch { backend.warmUp() }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        voice.shutdown()
     }
 
     // ---- server setup ----
@@ -50,6 +84,9 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
                 val cfg = ServerSetup.fetch(input)
                 store.saveServer(cfg)
                 state = state.copy(server = cfg, setupBusy = false)
+                launch { backend.warmUp() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 state = state.copy(setupBusy = false, setupMessage = e.message ?: "Could not connect")
             }
@@ -57,8 +94,9 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun changeServer() {
+        voice.stopSpeaking()
         store.clearServer()
-        state = UiState()
+        state = UiState(speakReplies = state.speakReplies)
     }
 
     // ---- auth ----
@@ -79,6 +117,8 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
                     state = state.copy(session = s, authBusy = false)
                     loadAccountData()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 state = state.copy(authBusy = false, authMessage = e.message ?: "Something went wrong")
             }
@@ -86,17 +126,27 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun signOut(message: String? = null) {
+        voice.stopSpeaking()
         store.clear()
-        state = UiState(server = state.server, authMessage = message)
+        state = UiState(server = state.server, authMessage = message, speakReplies = state.speakReplies)
     }
 
     // ---- data ----
 
+    // Note: every update computes the network result first and only then copies the state,
+    // so concurrent loads cannot overwrite each other with stale data.
+
     private fun loadAccountData() {
-        loadConversations()
         viewModelScope.launch {
             try {
-                state = state.copy(profile = backend.profile())
+                val (convs, prof) = coroutineScope {
+                    val a = async { backend.conversations() }
+                    val b = async { backend.profile() }
+                    a.await() to b.await()
+                }
+                state = state.copy(conversations = convs, profile = prof)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 handleError(e)
             }
@@ -106,7 +156,10 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
     fun loadConversations() {
         viewModelScope.launch {
             try {
-                state = state.copy(conversations = backend.conversations())
+                val convs = backend.conversations()
+                state = state.copy(conversations = convs)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 handleError(e)
             }
@@ -119,6 +172,8 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val msgs = backend.messages(id)
                 state = state.copy(activeId = id, title = title, messages = msgs, error = null)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 handleError(e)
             }
@@ -126,42 +181,140 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun newChat() {
+        voice.stopSpeaking()
         state = state.copy(activeId = null, title = "New chat", messages = emptyList(), error = null)
     }
 
-    fun send(text: String) {
+    // ---- chat ----
+
+    fun send(text: String) = sendInternal(text, viaVoice = false)
+
+    private fun updateLast(change: (ChatMessage) -> ChatMessage) {
+        val list = state.messages
+        if (list.isEmpty()) return
+        state = state.copy(messages = list.dropLast(1) + change(list.last()))
+    }
+
+    private fun sendInternal(text: String, viaVoice: Boolean) {
         val msg = text.trim()
         if (msg.isEmpty() || state.sending) return
+        voice.stopSpeaking()
         viewModelScope.launch {
             state = state.copy(
-                messages = state.messages + ChatMessage(role = "user", content = msg),
+                messages = state.messages +
+                    ChatMessage(role = "user", content = msg) +
+                    ChatMessage(role = "assistant", content = ""),
                 sending = true,
                 error = null,
             )
+            var finalText = ""
             try {
-                val r = backend.chat(state.activeId, msg)
-                state = state.copy(
-                    activeId = r.conversationId,
-                    title = r.title,
-                    messages = state.messages + r.message,
-                    sending = false,
-                )
-                loadConversations()
-            } catch (e: Exception) {
+                val zone = ZoneId.systemDefault()
+                val now = ZonedDateTime.now(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+                backend.chatStream(state.activeId, msg, now, zone.id).collect { ev ->
+                    when (ev) {
+                        is ChatEvent.Meta -> state = state.copy(activeId = ev.conversationId, title = ev.title)
+                        is ChatEvent.Delta -> updateLast { it.copy(content = it.content + ev.text) }
+                        is ChatEvent.Action -> updateLast { it.copy(actions = it.actions + ev.item) }
+                        is ChatEvent.Done -> {
+                            finalText = ev.message.content
+                            updateLast { it.copy(id = ev.message.id, content = ev.message.content) }
+                        }
+                        is ChatEvent.Failure -> throw ApiException(500, ev.detail)
+                    }
+                }
                 state = state.copy(sending = false)
+                loadConversations()
+                if (finalText.isNotBlank() && (viaVoice || state.speakReplies)) voice.speak(finalText)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val last = state.messages.lastOrNull()
+                val messages = if (last != null && last.role == "assistant" && last.content.isEmpty() && last.actions.isEmpty()) {
+                    state.messages.dropLast(1)
+                } else {
+                    state.messages
+                }
+                state = state.copy(messages = messages, sending = false)
                 handleError(e)
             }
         }
     }
+
+    // ---- actions ----
+
+    private fun setActionStatus(id: String, status: String) {
+        state = state.copy(
+            messages = state.messages.map { m ->
+                if (m.actions.any { it.id == id }) {
+                    m.copy(actions = m.actions.map { if (it.id == id) it.copy(status = status) else it })
+                } else {
+                    m
+                }
+            },
+        )
+    }
+
+    fun approve(action: ActionItem) {
+        if (action.status != "proposed") return
+        setActionStatus(action.id, "running")
+        viewModelScope.launch {
+            val problem = ActionExecutor.run(getApplication<Application>(), action.name, action.args)
+            val status = if (problem == null) "approved" else "failed"
+            setActionStatus(action.id, status)
+            if (problem != null) state = state.copy(error = problem)
+            try {
+                backend.decide(action.id, status)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The action already ran on the phone; the audit record is best effort.
+            }
+        }
+    }
+
+    fun reject(action: ActionItem) {
+        if (action.status != "proposed") return
+        setActionStatus(action.id, "rejected")
+        viewModelScope.launch {
+            try {
+                backend.decide(action.id, "rejected")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // best effort
+            }
+        }
+    }
+
+    // ---- profile and voice ----
 
     fun saveProfile(profile: BotProfile) {
         viewModelScope.launch {
             try {
-                state = state.copy(profile = backend.saveProfile(profile), error = null)
+                val saved = backend.saveProfile(profile)
+                state = state.copy(profile = saved, error = null)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 handleError(e)
             }
         }
+    }
+
+    fun toggleMic() {
+        if (state.sending) return
+        if (state.listening) voice.stopListening() else voice.startListening()
+    }
+
+    fun onMicDenied() {
+        state = state.copy(error = "Microphone permission is needed for voice.")
+    }
+
+    fun setSpeakReplies(on: Boolean) {
+        state = state.copy(speakReplies = on)
+        if (!on) voice.stopSpeaking()
+        viewModelScope.launch(Dispatchers.IO) { store.setFlag("speak", on) }
     }
 
     private fun handleError(e: Exception) {
