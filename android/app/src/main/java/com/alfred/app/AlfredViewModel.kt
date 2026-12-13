@@ -196,6 +196,63 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
         state = state.copy(activeId = null, title = "New chat", messages = emptyList(), error = null)
     }
 
+    // ---- chat management: deletes are permanent and happen in the database ----
+
+    fun renameConversation(id: String, title: String) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                backend.renameConversation(id, clean)
+                state = state.copy(
+                    conversations = state.conversations.map { if (it.id == id) it.copy(title = clean) else it },
+                    title = if (state.activeId == id) clean else state.title,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleError(e)
+            }
+        }
+    }
+
+    fun deleteConversation(id: String) {
+        if (state.sending) {
+            state = state.copy(error = "Wait until Alfred finishes replying.")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                backend.deleteConversation(id)
+                val wasActive = state.activeId == id
+                state = state.copy(conversations = state.conversations.filter { it.id != id })
+                if (wasActive) newChat()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleError(e)
+            }
+        }
+    }
+
+    fun deleteAllConversations() {
+        if (state.sending) {
+            state = state.copy(error = "Wait until Alfred finishes replying.")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                backend.deleteAllConversations()
+                state = state.copy(conversations = emptyList())
+                newChat()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleError(e)
+            }
+        }
+    }
+
     // ---- chat ----
 
     fun send(text: String) = sendInternal(text, viaVoice = false)

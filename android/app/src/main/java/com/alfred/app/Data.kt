@@ -49,7 +49,7 @@ data class ConversationSummary(
     @SerialName("updated_at") val updatedAt: String = "",
 )
 
-/** An action Alfred proposed. status: proposed, running (local only), approved, rejected, failed. */
+/** An action Alfred ran. status: proposed, running (local only), done, failed, approved/rejected (old). */
 @Serializable
 data class ActionItem(
     val id: String,
@@ -305,6 +305,8 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
         when (method) {
             "POST" -> builder.post(requestBody)
             "PUT" -> builder.put(requestBody)
+            "PATCH" -> builder.patch(requestBody)
+            "DELETE" -> builder.delete()
             else -> builder.get()
         }
         val (code, text) = Http.execute(builder.build())
@@ -330,6 +332,21 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
 
     suspend fun messages(conversationId: String): List<ChatMessage> =
         call("/conversations/$conversationId/messages") { Http.json.decodeFromString(it) }
+
+    /** Permanently deletes the chat, its messages and its logged actions from the database. */
+    suspend fun deleteConversation(id: String) {
+        call("/conversations/$id", "DELETE") { }
+    }
+
+    /** Permanently deletes every chat of this account from the database. */
+    suspend fun deleteAllConversations() {
+        call("/conversations", "DELETE") { }
+    }
+
+    suspend fun renameConversation(id: String, title: String) {
+        val body = buildJsonObject { put("title", title) }.toString()
+        call("/conversations/$id", "PATCH", body) { }
+    }
 
     suspend fun profile(): BotProfile = call("/profile") { Http.json.decodeFromString(it) }
 
@@ -400,7 +417,7 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
             "action" -> ChatEvent.Action(Http.json.decodeFromJsonElement<ActionItem>(o))
             "done" -> ChatEvent.Done(Http.json.decodeFromJsonElement<ChatMessage>(o["message"]!!))
             "error" -> ChatEvent.Failure(o["detail"]?.jsonPrimitive?.contentOrNull ?: "Something went wrong")
-            else -> null
+            else -> null // includes "status" (search progress), which the app does not show yet
         }
     } catch (e: Exception) {
         null
