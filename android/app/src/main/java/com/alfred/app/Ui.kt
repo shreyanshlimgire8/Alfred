@@ -34,7 +34,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -50,6 +49,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -202,6 +202,9 @@ fun ChatScreen(vm: AlfredViewModel) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var showSettings by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<ConversationSummary?>(null) }
+    var deleteTarget by remember { mutableStateOf<ConversationSummary?>(null) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
 
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.toggleMic() else vm.onMicDenied()
@@ -232,6 +235,29 @@ fun ChatScreen(vm: AlfredViewModel) {
             onDismiss = { showSettings = false },
         )
     }
+    renameTarget?.let { c ->
+        RenameDialog(
+            initial = c.title,
+            onConfirm = { vm.renameConversation(c.id, it); renameTarget = null },
+            onDismiss = { renameTarget = null },
+        )
+    }
+    deleteTarget?.let { c ->
+        ConfirmDeleteDialog(
+            title = "Delete this chat?",
+            message = "\"${c.title}\" and all of its messages will be permanently deleted from the database. This can't be undone.",
+            onConfirm = { vm.deleteConversation(c.id); deleteTarget = null },
+            onDismiss = { deleteTarget = null },
+        )
+    }
+    if (confirmDeleteAll) {
+        ConfirmDeleteDialog(
+            title = "Delete all chats?",
+            message = "Every chat, message and logged action in your account will be permanently deleted from the database. This can't be undone.",
+            onConfirm = { vm.deleteAllConversations(); confirmDeleteAll = false; scope.launch { drawer.close() } },
+            onDismiss = { confirmDeleteAll = false },
+        )
+    }
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -256,12 +282,20 @@ fun ChatScreen(vm: AlfredViewModel) {
                 Text("Chats", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(16.dp, 8.dp))
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                     s.conversations.forEach { c ->
-                        NavigationDrawerItem(
-                            label = { Text(c.title, maxLines = 1) },
-                            selected = c.id == s.activeId,
-                            onClick = { vm.openConversation(c.id); scope.launch { drawer.close() } },
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                        )
+                        key(c.id) {
+                            ConversationRow(
+                                conversation = c,
+                                selected = c.id == s.activeId,
+                                onOpen = { vm.openConversation(c.id); scope.launch { drawer.close() } },
+                                onRename = { renameTarget = c },
+                                onDelete = { deleteTarget = c },
+                            )
+                        }
+                    }
+                }
+                if (s.conversations.isNotEmpty()) {
+                    TextButton(onClick = { confirmDeleteAll = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text("Delete all chats", color = MaterialTheme.colorScheme.error)
                     }
                 }
                 TextButton(onClick = { vm.signOut() }, modifier = Modifier.padding(8.dp)) { Text("Sign out") }
