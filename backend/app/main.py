@@ -20,7 +20,7 @@ from .search import WEB_SEARCH_DECLARATION, run_web_search
 
 log = logging.getLogger("alfred")
 
-app = FastAPI(title="Alfred API", version="0.5.0")
+app = FastAPI(title="Alfred API", version="0.6.0")
 
 DEFAULT_BOT_NAME = "Alfred"
 ACTION_ONLY_REPLY = "On it."
@@ -63,6 +63,10 @@ NO_SEARCH_PROMPT = (
 class ProfileIn(BaseModel):
     bot_name: str = Field(default=DEFAULT_BOT_NAME, min_length=1, max_length=40)
     instructions: str = Field(default="", max_length=2000)
+
+
+class RenameIn(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
 
 
 class ChatRequest(BaseModel):
@@ -155,9 +159,31 @@ async def conversations(store: Store = Depends(store_dep)):
     return await store.list_conversations()
 
 
+@app.delete("/conversations")
+async def delete_all_conversations(store: Store = Depends(store_dep)):
+    """Permanently deletes every chat of this user, with all messages and logged actions."""
+    return {"deleted": await store.delete_all_conversations()}
+
+
 @app.get("/conversations/{cid}/messages")
 async def conversation_messages(cid: UUID, store: Store = Depends(store_dep)):
     return await store.list_messages(cid)
+
+
+@app.patch("/conversations/{cid}")
+async def rename_conversation(cid: UUID, body: RenameIn, store: Store = Depends(store_dep)):
+    row = await store.rename_conversation(cid, " ".join(body.title.split()))
+    if not row:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return row
+
+
+@app.delete("/conversations/{cid}")
+async def delete_conversation(cid: UUID, store: Store = Depends(store_dep)):
+    """Permanently deletes one chat, with its messages and logged actions."""
+    if not await store.delete_conversation(cid):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return {"deleted": 1}
 
 
 @app.post("/actions/{action_id}/decision")

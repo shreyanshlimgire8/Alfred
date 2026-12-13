@@ -72,6 +72,30 @@ class Store:
             "GET", "/conversations?select=id,title,updated_at&order=updated_at.desc&limit=100"
         )
 
+    async def rename_conversation(self, cid: UUID, title: str) -> dict | None:
+        rows = await self._request(
+            "PATCH",
+            f"/conversations?id=eq.{cid}&select=id,title",
+            json={"title": title},
+            prefer="return=representation",
+        )
+        return rows[0] if rows else None
+
+    async def delete_conversation(self, cid: UUID) -> bool:
+        """Hard delete. Messages and logged actions go with it (ON DELETE CASCADE)."""
+        rows = await self._request(
+            "DELETE", f"/conversations?id=eq.{cid}&select=id", prefer="return=representation"
+        )
+        return bool(rows)
+
+    async def delete_all_conversations(self) -> int:
+        rows = await self._request(
+            "DELETE",
+            f"/conversations?user_id=eq.{self.user_id}&select=id",
+            prefer="return=representation",
+        )
+        return len(rows or [])
+
     async def list_messages(self, cid: UUID) -> list[dict]:
         return await self._request(
             "GET",
