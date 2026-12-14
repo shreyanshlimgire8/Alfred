@@ -1,0 +1,302 @@
+package com.alfred.app.voice
+
+import android.app.Application
+import android.os.Build
+import android.os.Debug
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.io.File
+
+/** British male Kokoro v1.0 voices. The ids follow Kokoro's fixed voice order; your ear confirms them. */
+data class VoiceOption(val sid: Int, val name: String)
+
+val BRITISH_VOICES = listOf(
+    VoiceOption(24, "Daniel"),
+    VoiceOption(25, "Fable"),
+    VoiceOption(26, "George"),
+    VoiceOption(27, "Lewis"),
+)
+
+data class TtsResult(val firstAudioMs: Long, val computeMs: Long, val audioSeconds: Float) {
+    val realTimeFactor: Float get() = if (audioSeconds > 0f) computeMs / 1000f / audioSeconds else 0f
+}
+
+data class LabState(
+    val listening: Boolean = false,
+    val speechDetected: Boolean = false,
+    val partial: String = "",
+    val finalText: String = "",
+    val asrNote: String = "",
+    val ttsText: String = "Good evening, Master Wayne. Shall I prepare the car, or would you prefer a quiet night in?",
+    val speed: Float = 1.0f,
+    val voiceSid: Int = 26,
+    val playingSid: Int? = null,
+    val ttsResults: Map<Int, TtsResult> = emptyMap(),
+    val loadNotes: Map<String, String> = emptyMap(),
+    val error: String? = null,
+)
+
+/** Backs the Voice Lab screen: model downloads, a hearing test and a voice audition with benchmarks. */
+class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
+    val models = ModelManager(app)
+    private val settings = VoiceSettingsRepository(app)
+
+    var state by mutableStateOf(LabState(voiceSid = settings.voiceSid, speed = settings.speed))
+        private set
+
+    private val downloads = mutableMapOf<String, Job>()
+    private var vad: VoiceActivityDetector? = null
+    private var asr: OfflineSpeechRecognizer? = null
+    private var tts: SpeechSynthesizer? = null
+
+    @Volatile private var stopListeningRequested = false
+    @Volatile private var cancelSpeech = false
+    @Volatile private var player: PcmPlayer? = null
+
+    private fun now() = SystemClock.elapsedRealtime()
+
+    private fun note(key: String, text: String) {
+        state = state.copy(loadNotes = state.loadNotes + (key to text))
+    }
+
+    fun setError(message: String?) {
+        state = state.copy(error = message)
+    }
+
+    // ---- models ----
+
+    fun download(spec: ModelSpec) {
+        if (downloads[spec.id]?.isActive == true) return
+        state = state.copy(error = null)
+        downloads[spec.id] = viewModelScope.launch { models.install(spec) }
+    }
+
+    fun cancelDownload(spec: ModelSpec) {
+        downloads[spec.id]?.cancel()
+    }
+
+    fun deleteModel(spec: ModelSpec) {
+        downloads[spec.id]?.cancel()
+        // Engines hold the files open, so release them before deleting.
+        when (spec.id) {
+            VoiceModels.VAD.id -> { vad?.release(); vad = null }
+            VoiceModels.ASR.id -> { asr?.release(); asr = null }
+            VoiceModels.TTS.id -> { tts?.release(); tts = null }
+        }
+        models.delete(spec)
+        state = state.copy(loadNotes = state.loadNotes - spec.id)
+    }
+
+    // ---- engines, loaded on first use and timed ----
+
+    private fun loadVad(): VoiceActivityDetector {
+        vad?.let { return it }
+        val t = now()
+        val engine = SileroVad(models.file(VoiceModels.VAD, "silero_vad.onnx").absolutePath)
+        note("vad", "Voice detection loaded in ${now() - t} ms")
+        vad = engine
+        return engine
+    }
+
+    private fun loadAsr(): OfflineSpeechRecognizer {
+        asr?.let { return it }
+        val t = now()
+        val engine = SherpaRecognizer(models.dir(VoiceModels.ASR))
+        note("asr", "Speech recognition loaded in ${now() - t} ms")
+        asr = engine
+        return engine
+    }
+
+    private fun loadTts(): SpeechSynthesizer {
+        tts?.let { return it }
+        val t = now()
+        val engine = KokoroSynthesizer(models.dir(VoiceModels.TTS))
+        note("tts", "Voice model loaded in ${now() - t} ms")
+        tts = engine
+        return engine
+    }
+
+    // ---- hearing test ----
+
+    fun toggleListen() {
+        if (state.listening) {
+            stopListeningRequested = true
+            return
+        }
+        if (!models.isInstalled(VoiceModels.ASR) || !models.isInstalled(VoiceModels.VAD)) {
+            state = state.copy(error = "Download voice detection and speech recognition first.")
+            return
+        }
+        stopListeningRequested = false
+        state = state.copy(listening = true, error = null, partial = "", finalText = "", asrNote = "")
+        viewModelScope.launch(Dispatchers.Default) { runListen() }
+    }
+
+    private suspend fun runListen() {
+        try {
+            val detector = loadVad()
+            val recognizer = loadAsr()
+            detector.reset()
+            val session = recognizer.newSession()
+            val turn = TurnDetector()
+            var samples = 0L
+            var lastPartial = ""
+            var heardSpeech = false
+            var endReason = "stopped by you"
+
+            MicCapture().capture { chunk ->
+                samples += chunk.size
+                detector.accept(chunk)
+                session.accept(chunk)
+                val speech = detector.isSpeech
+                if (speech != state.speechDetected) state = state.copy(speechDetected = speech)
+                val text = session.text()
+                if (text != lastPartial) {
+                    lastPartial = text
+                    state = state.copy(partial = text)
+                }
+                when (turn.onChunk(speech, chunk.size * 1000 / SAMPLE_RATE)) {
+                    TurnDetector.Event.SPEECH_STARTED -> { heardSpeech = true; true }
+                    TurnDetector.Event.SPEECH_ENDED -> { endReason = "silence after speech"; false }
+                    TurnDetector.Event.NO_SPEECH_TIMEOUT -> { endReason = "no speech heard"; false }
+                    TurnDetector.Event.MAX_LENGTH -> { endReason = "maximum length"; false }
+                    TurnDetector.Event.NONE -> !stopListeningRequested
+                }
+            }
+
+            val t = now()
+            val text = session.finish()
+            val finishMs = now() - t
+            session.close()
+            state = state.copy(
+                listening = false,
+                speechDetected = false,
+                partial = "",
+                finalText = text.ifBlank { "(nothing recognised)" },
+                asrNote = "Heard %.1f s of audio, ended by: %s. Final text took %d ms after the last audio."
+                    .format(samples.toFloat() / SAMPLE_RATE, endReason, finishMs) +
+                    if (heardSpeech) "" else " No speech was detected.",
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            state = state.copy(listening = false, speechDetected = false, error = e.message ?: "The hearing test failed.")
+        }
+    }
+
+    // ---- voice audition ----
+
+    fun setSpeed(value: Float) {
+        state = state.copy(speed = value)
+        settings.speed = value
+    }
+
+    fun setTtsText(value: String) {
+        state = state.copy(ttsText = value.take(300))
+    }
+
+    fun selectVoice(sid: Int) {
+        state = state.copy(voiceSid = sid)
+        settings.voiceSid = sid
+    }
+
+    fun stopSpeech() {
+        cancelSpeech = true
+        player?.stopNow()
+    }
+
+    fun playVoice(sid: Int) {
+        if (state.playingSid != null) {
+            stopSpeech()
+            return
+        }
+        if (!models.isInstalled(VoiceModels.TTS)) {
+            state = state.copy(error = "Download Alfred's voice first.")
+            return
+        }
+        val text = state.ttsText.trim()
+        if (text.isEmpty()) return
+        cancelSpeech = false
+        state = state.copy(playingSid = sid, error = null)
+        val speed = state.speed
+        viewModelScope.launch(Dispatchers.Default) {
+            var out: PcmPlayer? = null
+            try {
+                val engine = loadTts()
+                out = PcmPlayer(engine.sampleRate)
+                player = out
+                val start = SystemClock.elapsedRealtimeNanos()
+                var firstAudioMs = -1L
+                var writeNanos = 0L
+                var frames = 0L
+                engine.synthesize(text, sid, speed) { chunk ->
+                    if (cancelSpeech) return@synthesize false
+                    if (firstAudioMs < 0) firstAudioMs = (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000
+                    frames += chunk.size
+                    val w = SystemClock.elapsedRealtimeNanos()
+                    out.write(chunk)
+                    writeNanos += SystemClock.elapsedRealtimeNanos() - w
+                    true
+                }
+                // Time spent waiting for the speaker is not synthesis time.
+                val computeMs = (SystemClock.elapsedRealtimeNanos() - start - writeNanos) / 1_000_000
+                if (cancelSpeech) out.stopNow() else out.finish(frames)
+                val result = TtsResult(maxOf(firstAudioMs, 0L), computeMs, frames.toFloat() / engine.sampleRate)
+                state = state.copy(ttsResults = state.ttsResults + (sid to result))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                state = state.copy(error = e.message ?: "Speech synthesis failed.")
+            } finally {
+                out?.release()
+                player = null
+                state = state.copy(playingSid = null)
+            }
+        }
+    }
+
+    // ---- diagnostics ----
+
+    private fun residentMb(): Long = try {
+        File("/proc/self/status").readLines().firstOrNull { it.startsWith("VmRSS:") }
+            ?.filter { it.isDigit() }?.toLong()?.div(1024) ?: -1L
+    } catch (e: Exception) {
+        -1L
+    }
+
+    /** Plain text you can paste to Claude. */
+    fun report(): String = buildString {
+        appendLine("Alfred Voice Lab report")
+        appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        appendLine("Memory in use by Alfred: ${residentMb()} MB (native heap ${Debug.getNativeHeapAllocatedSize() / 1_048_576} MB)")
+        appendLine("Models on disk: ${models.totalInstalledBytes() / 1_048_576} MB")
+        state.loadNotes.values.forEach { appendLine(it) }
+        if (state.finalText.isNotEmpty()) {
+            appendLine("Hearing test: \"${state.finalText}\"")
+            appendLine(state.asrNote)
+        }
+        BRITISH_VOICES.forEach { v ->
+            val r = state.ttsResults[v.sid] ?: return@forEach
+            appendLine(
+                "Voice ${v.name} (id ${v.sid}): first audio ${r.firstAudioMs} ms, synthesis ${r.computeMs} ms " +
+                    "for %.1f s of speech, real-time factor %.2f".format(r.audioSeconds, r.realTimeFactor),
+            )
+        }
+        appendLine("Selected voice: ${BRITISH_VOICES.firstOrNull { it.sid == state.voiceSid }?.name ?: state.voiceSid}, speed ${state.speed}")
+    }
+
+    override fun onCleared() {
+        stopSpeech()
+        vad?.release()
+        asr?.release()
+        tts?.release()
+    }
+}
