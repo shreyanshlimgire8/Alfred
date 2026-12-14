@@ -89,7 +89,7 @@ class SileroVad(modelPath: String) : VoiceActivityDetector {
 }
 
 /** Streaming speech recognition (zipformer transducer) through sherpa-onnx. */
-class SherpaRecognizer(dir: File) : OfflineSpeechRecognizer {
+class SherpaRecognizer(private val dir: File) : OfflineSpeechRecognizer {
     private fun path(name: String) = File(dir, name).absolutePath
 
     private val recognizer = OnlineRecognizer(
@@ -137,7 +137,7 @@ class SherpaRecognizer(dir: File) : OfflineSpeechRecognizer {
 }
 
 /** Kokoro speech synthesis through sherpa-onnx, one sentence at a time. */
-class KokoroSynthesizer(dir: File) : SpeechSynthesizer {
+class KokoroSynthesizer(private val dir: File) : SpeechSynthesizer {
     private fun path(name: String) = File(dir, name).absolutePath
 
     private val tts = OfflineTts(
