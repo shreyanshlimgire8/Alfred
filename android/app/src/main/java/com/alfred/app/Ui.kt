@@ -62,6 +62,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.alfred.app.voice.VoiceLabScreen
 import kotlinx.coroutines.launch
 
 @Composable
@@ -79,13 +80,15 @@ fun AlfredTheme(content: @Composable () -> Unit) {
 
 @Composable
 fun AlfredApp(vm: AlfredViewModel = viewModel()) {
+    var voiceLabOpen by rememberSaveable { mutableStateOf(false) }
     AlfredTheme {
         Surface(Modifier.fillMaxSize()) {
             when {
                 vm.state.booting -> BootScreen()
                 vm.state.server == null -> SetupScreen(vm)
                 vm.state.session == null -> AuthScreen(vm)
-                else -> ChatScreen(vm)
+                voiceLabOpen -> VoiceLabScreen(onBack = { voiceLabOpen = false })
+                else -> ChatScreen(vm, onOpenVoiceLab = { voiceLabOpen = true })
             }
         }
     }
@@ -195,7 +198,7 @@ fun AuthScreen(vm: AlfredViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(vm: AlfredViewModel) {
+fun ChatScreen(vm: AlfredViewModel, onOpenVoiceLab: () -> Unit) {
     val s = vm.state
     val ctx = LocalContext.current
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -270,6 +273,9 @@ fun ChatScreen(vm: AlfredViewModel) {
                 }
                 TextButton(onClick = { showSettings = true; scope.launch { drawer.close() } }, modifier = Modifier.padding(horizontal = 8.dp)) {
                     Text("Customise assistant")
+                }
+                TextButton(onClick = { scope.launch { drawer.close() }; onOpenVoiceLab() }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Text("Voice Lab (beta)")
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
