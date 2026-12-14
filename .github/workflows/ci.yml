@@ -47,6 +47,15 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
+      # The speech engine is not in Maven, so it is fetched from the official release and verified.
+      - name: Fetch sherpa-onnx 2.0.3 (pinned, checksum verified)
+        shell: bash
+        run: |
+          mkdir -p android/app/libs
+          curl -fsSL -o android/app/libs/sherpa-onnx-2.0.3.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar
+          echo "4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  android/app/libs/sherpa-onnx-2.0.3.aar" | sha256sum -c -
+
       # Updates only install over an older build if both are signed with the same key.
       # Put a permanent key in the ALFRED_KEYSTORE_B64 and ALFRED_KEYSTORE_PASSWORD secrets.
       # Without them the build uses a throwaway key (fine for trying things out).
@@ -71,16 +80,16 @@ jobs:
           echo "ALFRED_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
           echo "ALFRED_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
 
-      - name: Build release APK
+      - name: Unit tests and release build
         working-directory: android
         shell: bash
         run: |
           set +e
-          gradle assembleRelease --no-daemon --console=plain 2>&1 | tee build.log
+          gradle testDebugUnitTest assembleRelease --no-daemon --console=plain 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
             # Surface the real error as a public annotation (raw logs need a login to read).
-            err=$( (grep -E '^e: |error:' build.log | head -12; grep -A12 -m1 'What went wrong' build.log) | sed 's/%/%25/g' | paste -sd '|' - | cut -c1-3500)
+            err=$( (grep -E '^e: |error:| FAILED$' build.log | head -12; grep -A12 -m1 'What went wrong' build.log) | sed 's/%/%25/g' | paste -sd '|' - | cut -c1-3500)
             echo "::error title=Gradle build failed::${err}"
             exit 1
           fi
@@ -92,6 +101,7 @@ jobs:
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
           CERT=$("$APKSIGNER" verify --print-certs alfred.apk 2>&1 | grep -m1 'SHA-256' || true)
           echo "::notice title=APK signing certificate::${CERT}"
+          echo "::notice title=APK size::$(du -h alfred.apk | cut -f1)"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -19,7 +19,12 @@ android {
         targetSdk = 35
         // Must increase with every build so a new APK can be installed over the old one.
         versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "0.3.0"
+        versionName = "0.4.0"
+
+        // The speech engine ships native libraries; every modern phone is arm64, so keep only that.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     signingConfigs {
@@ -57,6 +62,11 @@ android {
 }
 
 dependencies {
+    // sherpa-onnx (speech recognition, voice detection, speech synthesis). Pinned and checksum-verified
+    // by CI, which downloads it into libs/. For a local build, put sherpa-onnx-2.0.3.aar there yourself.
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
+    implementation("org.apache.commons:commons-compress:1.27.1") // unpacks the .tar.bz2 model downloads
+
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
@@ -67,4 +77,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

@@ -6,8 +6,11 @@ local.properties
 .idea/
 *.apk
 *.aab
+*.aar
 *.jks
 *.keystore
+# The pinned sherpa-onnx library is downloaded by CI (see .github/workflows/ci.yml)
+android/app/libs/
 
 # Python
 __pycache__/
