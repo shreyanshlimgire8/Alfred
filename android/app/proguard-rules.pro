@@ -2,6 +2,10 @@
 -keep class com.alfred.app.** { *; }
 -keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod
 
+# Keep line numbers so crash reports point at real lines.
+-keepattributes SourceFile, LineNumberTable
+-renamesourcefileattribute SourceFile
+
 # sherpa-onnx is called from native code by name, so its classes and fields must not be renamed or removed.
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 

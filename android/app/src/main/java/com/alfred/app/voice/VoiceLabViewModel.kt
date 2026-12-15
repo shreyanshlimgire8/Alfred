@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.alfred.app.CrashReporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,6 +68,19 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
         state = state.copy(loadNotes = state.loadNotes + (key to text))
     }
 
+    /** Records the step in progress, so a crash inside the native speech engine can still be diagnosed. */
+    private fun step(label: String) = CrashReporter.breadcrumb(getApplication(), label)
+
+    private fun stepDone() = CrashReporter.clearBreadcrumb(getApplication())
+
+    /** Fails with a clear message instead of letting the native engine crash on a missing file. */
+    private fun requireFiles(spec: ModelSpec, vararg names: String) {
+        val missing = names.filter { !models.file(spec, it).exists() }
+        check(missing.isEmpty()) {
+            "${spec.title} is incomplete (missing ${missing.joinToString()}). Delete it and download it again."
+        }
+    }
+
     fun setError(message: String?) {
         state = state.copy(error = message)
     }
@@ -76,7 +90,14 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
     fun download(spec: ModelSpec) {
         if (downloads[spec.id]?.isActive == true) return
         state = state.copy(error = null)
-        downloads[spec.id] = viewModelScope.launch { models.install(spec) }
+        downloads[spec.id] = viewModelScope.launch {
+            step("Downloading ${spec.title}")
+            try {
+                models.install(spec)
+            } finally {
+                stepDone()
+            }
+        }
     }
 
     fun cancelDownload(spec: ModelSpec) {
@@ -99,6 +120,8 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadVad(): VoiceActivityDetector {
         vad?.let { return it }
+        requireFiles(VoiceModels.VAD, "silero_vad.onnx")
+        step("Loading the voice detection model")
         val t = now()
         val engine = SileroVad(models.file(VoiceModels.VAD, "silero_vad.onnx").absolutePath)
         note("vad", "Voice detection loaded in ${now() - t} ms")
@@ -108,6 +131,12 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadAsr(): OfflineSpeechRecognizer {
         asr?.let { return it }
+        requireFiles(
+            VoiceModels.ASR,
+            "encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.int8.onnx",
+            "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt",
+        )
+        step("Loading the speech recognition model")
         val t = now()
         val engine = SherpaRecognizer(models.dir(VoiceModels.ASR))
         note("asr", "Speech recognition loaded in ${now() - t} ms")
@@ -117,6 +146,11 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadTts(): SpeechSynthesizer {
         tts?.let { return it }
+        requireFiles(
+            VoiceModels.TTS,
+            "model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-gb-en.txt", "espeak-ng-data", "dict",
+        )
+        step("Loading Alfred's voice model")
         val t = now()
         val engine = KokoroSynthesizer(models.dir(VoiceModels.TTS))
         note("tts", "Voice model loaded in ${now() - t} ms")
@@ -152,6 +186,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
             var heardSpeech = false
             var endReason = "stopped by you"
 
+            step("Listening and recognising speech")
             MicCapture().capture { chunk ->
                 samples += chunk.size
                 detector.accept(chunk)
@@ -172,6 +207,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
+            step("Finishing speech recognition")
             val t = now()
             val text = session.finish()
             val finishMs = now() - t
@@ -189,6 +225,8 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
             throw e
         } catch (e: Throwable) {
             state = state.copy(listening = false, speechDetected = false, error = e.message ?: "The hearing test failed.")
+        } finally {
+            stepDone()
         }
     }
 
@@ -233,6 +271,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
                 val engine = loadTts()
                 out = PcmPlayer(engine.sampleRate)
                 player = out
+                step("Speaking with voice $sid")
                 val start = SystemClock.elapsedRealtimeNanos()
                 var firstAudioMs = -1L
                 var writeNanos = 0L
@@ -259,6 +298,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
                 out?.release()
                 player = null
                 state = state.copy(playingSid = null)
+                stepDone()
             }
         }
     }
@@ -298,5 +338,6 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
         vad?.release()
         asr?.release()
         tts?.release()
+        stepDone()
     }
 }
