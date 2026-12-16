@@ -15,6 +15,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sin
 
 /** British male Kokoro v1.0 voices. The ids follow Kokoro's fixed voice order; your ear confirms them. */
 data class VoiceOption(val sid: Int, val name: String)
@@ -25,6 +29,15 @@ val BRITISH_VOICES = listOf(
     VoiceOption(26, "George"),
     VoiceOption(27, "Lewis"),
 )
+
+/** The parts that can be checked one at a time, in the order they should be tried. */
+enum class Smoke(val key: String, val label: String) {
+    VAD("vad", "1. Voice detection"),
+    ASR("asr", "2. Speech recognition"),
+    TTS("tts", "3. Alfred's voice (no sound)"),
+    SPEAKER("speaker", "4. Speaker (a short beep)"),
+    MIC("mic", "5. Microphone"),
+}
 
 data class TtsResult(val firstAudioMs: Long, val computeMs: Long, val audioSeconds: Float) {
     val realTimeFactor: Float get() = if (audioSeconds > 0f) computeMs / 1000f / audioSeconds else 0f
@@ -42,6 +55,8 @@ data class LabState(
     val playingSid: Int? = null,
     val ttsResults: Map<Int, TtsResult> = emptyMap(),
     val loadNotes: Map<String, String> = emptyMap(),
+    val smoke: Map<String, String> = emptyMap(),
+    val smokeRunning: String? = null,
     val error: String? = null,
 )
 
@@ -75,6 +90,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Fails with a clear message instead of letting the native engine crash on a missing file. */
     private fun requireFiles(spec: ModelSpec, vararg names: String) {
+        check(models.isInstalled(spec)) { "Download ${spec.title.lowercase()} first." }
         val missing = names.filter { !models.file(spec, it).exists() }
         check(missing.isEmpty()) {
             "${spec.title} is incomplete (missing ${missing.joinToString()}). Delete it and download it again."
@@ -117,10 +133,22 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- engines, loaded on first use and timed ----
+    // Only one heavy group is kept in memory at a time: the listening engines (detection and recognition)
+    // or the voice. Loading one group releases the other.
+
+    private fun releaseListeningEngines() {
+        vad?.release(); vad = null
+        asr?.release(); asr = null
+    }
+
+    private fun releaseVoice() {
+        tts?.release(); tts = null
+    }
 
     private fun loadVad(): VoiceActivityDetector {
         vad?.let { return it }
         requireFiles(VoiceModels.VAD, "silero_vad.onnx")
+        releaseVoice()
         step("Loading the voice detection model")
         val t = now()
         val engine = SileroVad(models.file(VoiceModels.VAD, "silero_vad.onnx").absolutePath)
@@ -136,6 +164,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
             "encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.int8.onnx",
             "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt",
         )
+        releaseVoice()
         step("Loading the speech recognition model")
         val t = now()
         val engine = SherpaRecognizer(models.dir(VoiceModels.ASR))
@@ -150,6 +179,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
             VoiceModels.TTS,
             "model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-gb-en.txt", "espeak-ng-data", "dict",
         )
+        releaseListeningEngines()
         step("Loading Alfred's voice model")
         val t = now()
         val engine = KokoroSynthesizer(models.dir(VoiceModels.TTS))
@@ -158,11 +188,145 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
         return engine
     }
 
+    // ---- crash check: one part at a time ----
+
+    fun runSmokeTest(test: Smoke) {
+        if (state.listening || state.playingSid != null || state.smokeRunning != null) {
+            state = state.copy(error = "Wait for the current test to finish first.")
+            return
+        }
+        state = state.copy(smokeRunning = test.key, error = null, smoke = state.smoke - test.key)
+        viewModelScope.launch(Dispatchers.Default) {
+            val startMemory = residentMb()
+            val started = now()
+            var outcome = "Cancelled."
+            try {
+                outcome = when (test) {
+                    Smoke.VAD -> smokeVad()
+                    Smoke.ASR -> smokeAsr()
+                    Smoke.TTS -> smokeTts()
+                    Smoke.SPEAKER -> smokeSpeaker()
+                    Smoke.MIC -> smokeMic()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                outcome = "FAILED: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                stepDone()
+                val summary = "$outcome (${now() - started} ms, memory $startMemory to ${residentMb()} MB)"
+                state = state.copy(smokeRunning = null, smoke = state.smoke + (test.key to summary))
+            }
+        }
+    }
+
+    private fun smokeVad(): String {
+        requireFiles(VoiceModels.VAD, "silero_vad.onnx")
+        releaseListeningEngines()
+        releaseVoice()
+        step("Crash check, voice detection: loading the model")
+        val engine = SileroVad(models.file(VoiceModels.VAD, "silero_vad.onnx").absolutePath)
+        try {
+            step("Crash check, voice detection: analysing 2 seconds of silence")
+            val silence = FloatArray(512)
+            repeat(SAMPLE_RATE * 2 / 512) { engine.accept(silence) }
+            return if (engine.isSpeech) "OK, but silence was mistaken for speech." else "OK. Silence was correctly ignored."
+        } finally {
+            step("Crash check, voice detection: releasing the model")
+            engine.release()
+        }
+    }
+
+    private fun smokeAsr(): String {
+        requireFiles(
+            VoiceModels.ASR,
+            "encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.int8.onnx",
+            "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt",
+        )
+        releaseListeningEngines()
+        releaseVoice()
+        step("Crash check, speech recognition: loading the model")
+        val engine = SherpaRecognizer(models.dir(VoiceModels.ASR))
+        try {
+            step("Crash check, speech recognition: opening a stream")
+            val session = engine.newSession()
+            try {
+                step("Crash check, speech recognition: decoding 2 seconds of silence")
+                val silence = FloatArray(SAMPLE_RATE / 10)
+                repeat(20) { session.accept(silence) }
+                step("Crash check, speech recognition: finishing the stream")
+                val text = session.finish()
+                return "OK. Decoded 2 seconds of silence, text heard: \"$text\"."
+            } finally {
+                session.close()
+            }
+        } finally {
+            step("Crash check, speech recognition: releasing the model")
+            engine.release()
+        }
+    }
+
+    private fun smokeTts(): String {
+        requireFiles(
+            VoiceModels.TTS,
+            "model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-gb-en.txt", "espeak-ng-data", "dict",
+        )
+        releaseListeningEngines()
+        releaseVoice()
+        step("Crash check, Alfred's voice: loading the model")
+        val engine = KokoroSynthesizer(models.dir(VoiceModels.TTS))
+        try {
+            step("Crash check, Alfred's voice: making a short sentence (nothing is played)")
+            var samples = 0L
+            engine.synthesize("Good evening.", state.voiceSid, 1.0f) { chunk ->
+                samples += chunk.size
+                true
+            }
+            return "OK. Made %.1f seconds of speech.".format(samples.toFloat() / engine.sampleRate)
+        } finally {
+            step("Crash check, Alfred's voice: releasing the model")
+            engine.release()
+        }
+    }
+
+    private fun smokeSpeaker(): String {
+        step("Crash check, speaker: opening the audio output")
+        val rate = 24_000
+        val out = PcmPlayer(rate)
+        try {
+            val frames = rate * 3 / 10
+            val tone = FloatArray(frames) { i -> (0.2 * sin(2.0 * PI * 440.0 * i / rate)).toFloat() }
+            step("Crash check, speaker: playing a beep")
+            out.write(tone)
+            out.finish(frames.toLong())
+            return "OK. A short beep was played. If you heard nothing, raise the media volume."
+        } finally {
+            step("Crash check, speaker: closing the audio output")
+            out.release()
+        }
+    }
+
+    private suspend fun smokeMic(): String {
+        step("Crash check, microphone: opening the microphone")
+        var samples = 0L
+        var peak = 0f
+        MicCapture().capture { chunk ->
+            samples += chunk.size
+            peak = max(peak, chunk.maxOf { abs(it) })
+            samples < SAMPLE_RATE
+        }
+        return "OK. Read %.1f seconds of audio, loudest level %.2f.".format(samples.toFloat() / SAMPLE_RATE, peak)
+    }
+
     // ---- hearing test ----
 
     fun toggleListen() {
         if (state.listening) {
             stopListeningRequested = true
+            return
+        }
+        if (state.playingSid != null || state.smokeRunning != null) {
+            state = state.copy(error = "Wait for the current test to finish first.")
             return
         }
         if (!models.isInstalled(VoiceModels.ASR) || !models.isInstalled(VoiceModels.VAD)) {
@@ -256,6 +420,10 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
             stopSpeech()
             return
         }
+        if (state.listening || state.smokeRunning != null) {
+            state = state.copy(error = "Wait for the current test to finish first.")
+            return
+        }
         if (!models.isInstalled(VoiceModels.TTS)) {
             state = state.copy(error = "Download Alfred's voice first.")
             return
@@ -319,6 +487,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
         appendLine("Memory in use by Alfred: ${residentMb()} MB (native heap ${Debug.getNativeHeapAllocatedSize() / 1_048_576} MB)")
         appendLine("Models on disk: ${models.totalInstalledBytes() / 1_048_576} MB")
         state.loadNotes.values.forEach { appendLine(it) }
+        Smoke.values().forEach { t -> state.smoke[t.key]?.let { appendLine("Crash check, ${t.label}: $it") } }
         if (state.finalText.isNotEmpty()) {
             appendLine("Hearing test: \"${state.finalText}\"")
             appendLine(state.asrNote)
@@ -331,6 +500,11 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         appendLine("Selected voice: ${BRITISH_VOICES.firstOrNull { it.sid == state.voiceSid }?.name ?: state.voiceSid}, speed ${state.speed}")
+        val exits = CrashReporter.recentExits(getApplication())
+        if (exits.isNotBlank()) {
+            appendLine("Recent app exits recorded by Android (newest first):")
+            appendLine(exits)
+        }
     }
 
     override fun onCleared() {
