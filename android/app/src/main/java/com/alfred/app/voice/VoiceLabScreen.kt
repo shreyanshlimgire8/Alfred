@@ -108,6 +108,8 @@ fun VoiceLabScreen(onBack: () -> Unit, vm: VoiceLabViewModel = viewModel()) {
             )
         }
 
+        SmokeTestPanel(state = s, onRun = vm::runSmokeTest)
+
         Text("2. Hearing test", style = MaterialTheme.typography.titleMedium)
         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
             Column(Modifier.padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
