@@ -40,6 +40,8 @@ data class ModelSpec(
     val version: String,
     /** Which files from the archive to keep (relative path inside the archive folder). */
     val include: (String) -> Boolean = { true },
+    /** Stores a kept file under a different name (the engine expects fixed file names). */
+    val rename: (String) -> String = { it },
 )
 
 object VoiceModels {
@@ -58,17 +60,19 @@ object VoiceModels {
     )
 
     val ASR = ModelSpec(
-        id = "asr-zipformer-en-20m",
+        id = "asr-zipformer-en-2023-06-26",
         title = "Speech recognition",
-        purpose = "Turns your voice into text on the phone (English, small streaming model).",
-        url = "$RELEASES/asr-models/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17.tar.bz2",
-        sha256 = "9c559283e8498d3fe95913c79ca1cb454bb26281ac2b102b41306c7d752765d9",
-        downloadBytes = 127_887_156L,
-        archiveRoot = "sherpa-onnx-streaming-zipformer-en-20M-2023-02-17",
+        purpose = "Turns your voice into text on the phone (English, streaming model, much more accurate than the first small one).",
+        url = "$RELEASES/asr-models/sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2",
+        sha256 = "639e25b578e9e997131402199419c13a941f8e4e198e2da1ce57dbf5cf401282",
+        downloadBytes = 310_414_022L,
+        archiveRoot = "sherpa-onnx-streaming-zipformer-en-2023-06-26",
         fileName = null,
-        version = "2023-02-17",
+        version = "2023-06-26",
         // The archive holds full-size and int8 copies; only the compact int8 files are kept.
         include = { it.endsWith(".int8.onnx") || it == "tokens.txt" },
+        // The files are named after the streaming chunk size; the engine looks for the short names.
+        rename = { it.replace("-chunk-16-left-128", "") },
     )
 
     val TTS = ModelSpec(
@@ -116,6 +120,10 @@ class ModelManager(context: Context) {
     val states: StateFlow<Map<String, ModelState>> = _states.asStateFlow()
 
     init {
+        // The first, smaller recognition model was replaced; free its space.
+        File(root, "asr-zipformer-en-20m").deleteRecursively()
+        File(root, "asr-zipformer-en-20m.part").delete()
+        File(root, "asr-zipformer-en-20m.installing").deleteRecursively()
         refresh()
     }
 
@@ -255,7 +263,7 @@ class ModelManager(context: Context) {
                 if (!entry.isDirectory && name.startsWith(prefix)) {
                     val relative = name.removePrefix(prefix)
                     if (relative.isNotEmpty() && spec.include(relative)) {
-                        val out = safeChild(into, relative) ?: throw IOException("The download contained an unsafe file path.")
+                        val out = safeChild(into, spec.rename(relative)) ?: throw IOException("The download contained an unsafe file path.")
                         out.parentFile?.mkdirs()
                         FileOutputStream(out).use { tar.copyTo(it) }
                     }
