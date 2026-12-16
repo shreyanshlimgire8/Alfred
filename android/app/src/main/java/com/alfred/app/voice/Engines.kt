@@ -136,6 +136,15 @@ class SherpaRecognizer(private val dir: File) : OfflineSpeechRecognizer {
     }
 }
 
+/**
+ * The audio callback handed to the native speech engine. It is a named class on purpose: the native code
+ * finds `invoke` by its exact name and signature, and R8 rewrites that signature on lambdas, which made the
+ * app abort inside the engine. A named class under com.alfred.app is covered by the keep rules.
+ */
+class TtsCallback(private val onAudio: (FloatArray) -> Boolean) : (FloatArray) -> Int {
+    override fun invoke(samples: FloatArray): Int = if (onAudio(samples)) 1 else 0
+}
+
 /** Kokoro speech synthesis through sherpa-onnx, one sentence at a time. */
 class KokoroSynthesizer(private val dir: File) : SpeechSynthesizer {
     private fun path(name: String) = File(dir, name).absolutePath
@@ -165,7 +174,7 @@ class KokoroSynthesizer(private val dir: File) : SpeechSynthesizer {
     override val sampleRate: Int get() = tts.sampleRate()
 
     override fun synthesize(text: String, voice: Int, speed: Float, onAudio: (FloatArray) -> Boolean) {
-        tts.generateWithCallback(text, voice, speed) { samples -> if (onAudio(samples)) 1 else 0 }
+        tts.generateWithCallback(text, voice, speed, TtsCallback(onAudio))
     }
 
     override fun release() = tts.release()
