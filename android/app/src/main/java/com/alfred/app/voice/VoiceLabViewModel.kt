@@ -52,6 +52,7 @@ data class LabState(
     val ttsText: String = "Good evening, Master Wayne. Shall I prepare the car, or would you prefer a quiet night in?",
     val speed: Float = 1.0f,
     val voiceSid: Int = 26,
+    val ttsThreads: Int = 2,
     val playingSid: Int? = null,
     val ttsResults: Map<Int, TtsResult> = emptyMap(),
     val loadNotes: Map<String, String> = emptyMap(),
@@ -182,10 +183,17 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
         releaseListeningEngines()
         step("Loading Alfred's voice model")
         val t = now()
-        val engine = KokoroSynthesizer(models.dir(VoiceModels.TTS))
-        note("tts", "Voice model loaded in ${now() - t} ms")
+        val engine = KokoroSynthesizer(models.dir(VoiceModels.TTS), state.ttsThreads)
+        note("tts", "Voice model loaded in ${now() - t} ms (${state.ttsThreads} threads)")
         tts = engine
         return engine
+    }
+
+    /** Changes how many processor threads Alfred's voice uses; the voice reloads on next use. */
+    fun setTtsThreads(threads: Int) {
+        if (state.listening || state.playingSid != null || state.smokeRunning != null) return
+        releaseVoice()
+        state = state.copy(ttsThreads = threads, ttsResults = emptyMap())
     }
 
     // ---- crash check: one part at a time ----
@@ -274,7 +282,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
         releaseListeningEngines()
         releaseVoice()
         step("Crash check, Alfred's voice: loading the model")
-        val engine = KokoroSynthesizer(models.dir(VoiceModels.TTS))
+        val engine = KokoroSynthesizer(models.dir(VoiceModels.TTS), state.ttsThreads)
         try {
             step("Crash check, Alfred's voice: making a short sentence (nothing is played)")
             var samples = 0L
@@ -437,26 +445,54 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
             var out: PcmPlayer? = null
             try {
                 val engine = loadTts()
-                out = PcmPlayer(engine.sampleRate)
-                player = out
+                val rate = engine.sampleRate
+                val pcm = PcmPlayer(rate)
+                out = pcm
+                player = pcm
                 step("Speaking with voice $sid")
                 val start = SystemClock.elapsedRealtimeNanos()
-                var firstAudioMs = -1L
+                var firstSoundMs = -1L
                 var writeNanos = 0L
                 var frames = 0L
+
+                // Kokoro can be slower than real time on a phone. Playing each piece as soon as it is made
+                // then leaves gaps. So playback is held back until enough speech is queued that the rest
+                // can be made before the queue runs dry. If the voice is fast enough there is no wait.
+                val pending = ArrayList<FloatArray>()
+                var started = false
+                val estimatedSeconds = text.length / 14.0 / speed
+
+                fun startPlayback() {
+                    firstSoundMs = (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000
+                    val w = SystemClock.elapsedRealtimeNanos()
+                    pending.forEach { pcm.write(it) }
+                    pending.clear()
+                    writeNanos += SystemClock.elapsedRealtimeNanos() - w
+                    started = true
+                }
+
                 engine.synthesize(text, sid, speed) { chunk ->
                     if (cancelSpeech) return@synthesize false
-                    if (firstAudioMs < 0) firstAudioMs = (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000
                     frames += chunk.size
-                    val w = SystemClock.elapsedRealtimeNanos()
-                    out.write(chunk)
-                    writeNanos += SystemClock.elapsedRealtimeNanos() - w
+                    if (started) {
+                        val w = SystemClock.elapsedRealtimeNanos()
+                        pcm.write(chunk)
+                        writeNanos += SystemClock.elapsedRealtimeNanos() - w
+                    } else {
+                        pending.add(chunk)
+                        val madeSeconds = frames.toDouble() / rate
+                        val workSeconds = (SystemClock.elapsedRealtimeNanos() - start - writeNanos) / 1e9
+                        val factor = workSeconds / madeSeconds
+                        val needed = if (factor > 1.0) estimatedSeconds * (1.0 - 1.0 / factor) else 0.0
+                        if (madeSeconds >= needed) startPlayback()
+                    }
                     true
                 }
+                if (!started && !cancelSpeech) startPlayback()
                 // Time spent waiting for the speaker is not synthesis time.
                 val computeMs = (SystemClock.elapsedRealtimeNanos() - start - writeNanos) / 1_000_000
-                if (cancelSpeech) out.stopNow() else out.finish(frames)
-                val result = TtsResult(maxOf(firstAudioMs, 0L), computeMs, frames.toFloat() / engine.sampleRate)
+                if (cancelSpeech) pcm.stopNow() else pcm.finish(frames)
+                val result = TtsResult(maxOf(firstSoundMs, 0L), computeMs, frames.toFloat() / rate)
                 state = state.copy(ttsResults = state.ttsResults + (sid to result))
             } catch (e: CancellationException) {
                 throw e
@@ -486,6 +522,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
         appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         appendLine("Memory in use by Alfred: ${residentMb()} MB (native heap ${Debug.getNativeHeapAllocatedSize() / 1_048_576} MB)")
         appendLine("Models on disk: ${models.totalInstalledBytes() / 1_048_576} MB")
+        appendLine("Voice threads: ${state.ttsThreads}")
         state.loadNotes.values.forEach { appendLine(it) }
         Smoke.values().forEach { t -> state.smoke[t.key]?.let { appendLine("Crash check, ${t.label}: $it") } }
         if (state.finalText.isNotEmpty()) {
@@ -495,7 +532,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
         BRITISH_VOICES.forEach { v ->
             val r = state.ttsResults[v.sid] ?: return@forEach
             appendLine(
-                "Voice ${v.name} (id ${v.sid}): first audio ${r.firstAudioMs} ms, synthesis ${r.computeMs} ms " +
+                "Voice ${v.name} (id ${v.sid}): first sound ${r.firstAudioMs} ms, synthesis ${r.computeMs} ms " +
                     "for %.1f s of speech, real-time factor %.2f".format(r.audioSeconds, r.realTimeFactor),
             )
         }
