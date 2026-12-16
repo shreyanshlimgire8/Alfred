@@ -21,7 +21,8 @@ import java.io.File
 /**
  * There is no computer to read the phone's log, so crashes are written to a file and shown on the next
  * launch with a Copy button. A "breadcrumb" records which risky step was running; if the app dies inside
- * the speech engine (a native crash that no code can catch) the breadcrumb is the only clue.
+ * the speech engine (a native crash that no code can catch) the breadcrumb is the only clue, together with
+ * what Android itself recorded about how the run ended (see [ExitReasons]).
  */
 object CrashReporter {
     private const val CRASH_FILE = "last_crash.txt"
@@ -49,30 +50,52 @@ object CrashReporter {
         runCatching { File(context.applicationContext.filesDir, CRUMB_FILE).delete() }
     }
 
+    /** The last few ways the app ended, as recorded by Android (empty before Android 11). */
+    fun recentExits(context: Context): String =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { ExitReasons.recentText(context.applicationContext) }.getOrDefault("")
+        } else {
+            ""
+        }
+
     /** A report about the previous run, or null if it ended normally. */
     fun pendingReport(context: Context): String? {
-        val dir = context.applicationContext.filesDir
+        val app = context.applicationContext
+        val dir = app.filesDir
         val crash = File(dir, CRASH_FILE).takeIf { it.exists() }?.readText()
         val step = File(dir, CRUMB_FILE).takeIf { it.exists() }?.readText()
-        if (crash == null && step == null) return null
+        val exits: ExitReport? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { ExitReasons.freshReport(app) }.getOrNull()
+        } else {
+            null
+        }
+        if (crash == null && step == null && exits?.hasFault != true) return null
         return buildString {
             appendLine("Alfred ${BuildConfigLike.VERSION} on ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
             if (step != null) appendLine("Last risky step: $step")
             if (crash != null) {
                 appendLine(crash)
-            } else {
+            } else if (exits == null) {
                 appendLine(
                     "No error was recorded. If you did not close the app yourself, it most likely crashed " +
                         "inside the speech engine.",
                 )
             }
+            if (exits != null) {
+                appendLine("What Android recorded about recent runs (newest first):")
+                appendLine(exits.text)
+            }
         }
     }
 
     fun clear(context: Context) {
-        val dir = context.applicationContext.filesDir
+        val app = context.applicationContext
+        val dir = app.filesDir
         File(dir, CRASH_FILE).delete()
         File(dir, CRUMB_FILE).delete()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { ExitReasons.markSeen(app) }
+        }
     }
 }
 
@@ -91,7 +114,7 @@ fun CrashDialog(report: String, onDismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Tap Copy and paste this into the chat so it can be fixed.", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(8.dp))
-                Text(report.take(1500), style = MaterialTheme.typography.bodySmall)
+                Text(report.take(3000), style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = { TextButton(onClick = { clipboard.setText(AnnotatedString(report)) }) { Text("Copy") } },
