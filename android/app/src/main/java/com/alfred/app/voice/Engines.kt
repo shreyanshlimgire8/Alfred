@@ -145,8 +145,11 @@ class TtsCallback(private val onAudio: (FloatArray) -> Boolean) : (FloatArray) -
     override fun invoke(samples: FloatArray): Int = if (onAudio(samples)) 1 else 0
 }
 
-/** Kokoro speech synthesis through sherpa-onnx, one sentence at a time. */
-class KokoroSynthesizer(private val dir: File) : SpeechSynthesizer {
+/**
+ * Kokoro speech synthesis through sherpa-onnx, one sentence at a time. [threads] matters a lot on phones
+ * with a few fast and many slow cores: more threads can be slower, so it can be chosen in Voice Lab.
+ */
+class KokoroSynthesizer(private val dir: File, private val threads: Int = 2) : SpeechSynthesizer {
     private fun path(name: String) = File(dir, name).absolutePath
 
     private val tts = OfflineTts(
@@ -163,7 +166,7 @@ class KokoroSynthesizer(private val dir: File) : SpeechSynthesizer {
                     lang = "en-gb",
                     dictDir = path("dict"),
                 ),
-                numThreads = 4,
+                numThreads = threads,
                 debug = false,
                 provider = "cpu",
             ),

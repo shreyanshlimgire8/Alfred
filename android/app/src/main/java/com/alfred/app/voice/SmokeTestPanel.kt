@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -19,22 +20,41 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 /**
  * Runs one part of the voice system at a time with a tiny test. If Alfred closes during a test, the crash
- * box on the next launch names the part that was running, so the failing piece is obvious.
+ * box on the next launch names the part that was running, so the failing piece is obvious. Also holds the
+ * processor-thread setting for Alfred's voice.
  */
 @Composable
 fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
     val ctx = LocalContext.current
+    val vm: VoiceLabViewModel = viewModel()
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) onRun(Smoke.MIC)
     }
     val idle = state.smokeRunning == null && !state.listening && state.playingSid == null
 
-    Text("Crash check", style = MaterialTheme.typography.titleMedium)
+    Text("Crash check and voice speed", style = MaterialTheme.typography.titleMedium)
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
         Column(Modifier.padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "Alfred's voice uses ${state.ttsThreads} processor threads. Phones with a few fast and many slow cores " +
+                    "are often quicker with fewer. Pick 2, 3 or 4, play a voice in step 3 each time, and keep the " +
+                    "setting with the lowest \"x real time\" (below 1.00 means no pauses).",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(2, 3, 4).forEach { n ->
+                    FilterChip(
+                        selected = state.ttsThreads == n,
+                        onClick = { vm.setTtsThreads(n) },
+                        enabled = idle,
+                        label = { Text("$n threads") },
+                    )
+                }
+            }
             Text(
                 "Tests one part at a time with a tiny job. Go from the top. If Alfred closes, reopen it and the " +
                     "box that appears names the part that was running.",
