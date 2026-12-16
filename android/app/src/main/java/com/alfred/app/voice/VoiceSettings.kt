@@ -14,4 +14,9 @@ class VoiceSettingsRepository(context: Context) {
     var speed: Float
         get() = prefs.getFloat("speed", 1.0f)
         set(value) = prefs.edit().putFloat("speed", value).apply()
+
+    /** Processor threads for Alfred's voice; the fastest value differs between phones. */
+    var ttsThreads: Int
+        get() = prefs.getInt("tts_threads", 2).coerceIn(1, 6)
+        set(value) = prefs.edit().putInt("tts_threads", value.coerceIn(1, 6)).apply()
 }
