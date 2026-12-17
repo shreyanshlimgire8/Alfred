@@ -25,7 +25,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 /**
  * Runs one part of the voice system at a time with a tiny test. If Alfred closes during a test, the crash
  * box on the next launch names the part that was running, so the failing piece is obvious. Also holds the
- * processor-thread setting for Alfred's voice.
+ * processor-thread setting for Alfred's voice and the wake word controls.
  */
 @Composable
 fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
@@ -35,6 +35,8 @@ fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
         if (granted) onRun(Smoke.MIC)
     }
     val idle = state.smokeRunning == null && !state.listening && state.playingSid == null
+
+    WakeWordPanel(vm)
 
     Text("Crash check and voice speed", style = MaterialTheme.typography.titleMedium)
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
