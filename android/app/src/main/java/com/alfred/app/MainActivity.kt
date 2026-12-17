@@ -67,9 +67,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun handleWake(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_WAKE, false) != true) return
-        intent.removeExtra(EXTRA_WAKE)
+    private fun handleWake(incoming: Intent?) {
+        val wakeIntent = incoming ?: return
+        if (!wakeIntent.getBooleanExtra(EXTRA_WAKE, false)) return
+        wakeIntent.removeExtra(EXTRA_WAKE)
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
         window.decorView.post {
             if (!alfred.state.listening) alfred.toggleMic()

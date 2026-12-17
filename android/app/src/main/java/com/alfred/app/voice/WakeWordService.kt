@@ -1,5 +1,6 @@
 package com.alfred.app.voice
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -92,15 +93,15 @@ class WakeWordService : Service() {
             ACTION_PAUSE -> paused = true
             ACTION_RESUME -> paused = false
         }
-        val status = status()
+        val current = status()
         try {
-            val notification = listenNotification(status)
+            val notification = listenNotification(current)
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(ID_LISTEN, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             } else {
                 startForeground(ID_LISTEN, notification)
             }
-            shownStatus = status
+            shownStatus = current
         } catch (e: Exception) {
             Log.w(TAG, "Could not start in the foreground", e)
             stopSelf()
@@ -147,10 +148,10 @@ class WakeWordService : Service() {
     }
 
     private fun refreshStatus() {
-        val status = status()
-        if (status == shownStatus) return
-        shownStatus = status
-        runCatching { notes.notify(ID_LISTEN, listenNotification(status)) }
+        val current = status()
+        if (current == shownStatus) return
+        shownStatus = current
+        runCatching { notes.notify(ID_LISTEN, listenNotification(current)) }
     }
 
     private fun loop() {
@@ -169,7 +170,8 @@ class WakeWordService : Service() {
                 return
             }
             CrashReporter.breadcrumb(this, "Wake word: loading the keyword model")
-            engine = WakeWordEngine(models.dir(WakeModels.KWS), line)
+            val loaded = WakeWordEngine(models.dir(WakeModels.KWS), line)
+            engine = loaded
             CrashReporter.clearBreadcrumb(this)
 
             while (alive) {
@@ -178,7 +180,7 @@ class WakeWordService : Service() {
                     Thread.sleep(250)
                     continue
                 }
-                if (listenOnce(engine)) {
+                if (listenOnce(loaded)) {
                     onWake()
                 } else if (alive && !paused && !appVisible) {
                     Thread.sleep(1000) // the microphone was not available; try again shortly
@@ -197,6 +199,7 @@ class WakeWordService : Service() {
     }
 
     /** Listens until the phrase is heard (true) or Alfred should let go of the microphone (false). */
+    @SuppressLint("MissingPermission")
     private fun listenOnce(engine: WakeWordEngine): Boolean {
         val minBuffer = AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT,

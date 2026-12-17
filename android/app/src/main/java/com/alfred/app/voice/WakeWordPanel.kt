@@ -42,6 +42,7 @@ fun WakeWordPanel(vm: VoiceLabViewModel) {
 
     var enabled by remember { mutableStateOf(settings.enabled && installed) }
     var phrase by remember { mutableStateOf(settings.phrase) }
+    var savedPhrase by remember { mutableStateOf(settings.phrase) }
     var message by remember { mutableStateOf<String?>(null) }
 
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
@@ -100,12 +101,13 @@ fun WakeWordPanel(vm: VoiceLabViewModel) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                     val cleaned = WakePhrase.clean(phrase)
-                    val changed = cleaned != settings.phrase
-                    if (changed) {
+                    if (cleaned != savedPhrase) {
                         TextButton(
                             onClick = {
                                 if (WakePhrase.isValid(cleaned)) {
                                     settings.phrase = cleaned
+                                    savedPhrase = cleaned
+                                    phrase = cleaned
                                     message = null
                                     if (enabled) {
                                         WakeWordService.stop(ctx)
