@@ -66,7 +66,9 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
     val models = ModelManager(app)
     private val settings = VoiceSettingsRepository(app)
 
-    var state by mutableStateOf(LabState(voiceSid = settings.voiceSid, speed = settings.speed))
+    var state by mutableStateOf(
+        LabState(voiceSid = settings.voiceSid, speed = settings.speed, ttsThreads = settings.ttsThreads),
+    )
         private set
 
     private val downloads = mutableMapOf<String, Job>()
@@ -88,6 +90,9 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
     private fun step(label: String) = CrashReporter.breadcrumb(getApplication(), label)
 
     private fun stepDone() = CrashReporter.clearBreadcrumb(getApplication())
+
+    /** The voice used in real chat; freed here so two copies of the voice model are never in memory. */
+    private fun releaseChatVoice() = AlfredSpeaker.get(getApplication()).release()
 
     /** Fails with a clear message instead of letting the native engine crash on a missing file. */
     private fun requireFiles(spec: ModelSpec, vararg names: String) {
@@ -127,15 +132,14 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
         when (spec.id) {
             VoiceModels.VAD.id -> { vad?.release(); vad = null }
             VoiceModels.ASR.id -> { asr?.release(); asr = null }
-            VoiceModels.TTS.id -> { tts?.release(); tts = null }
+            VoiceModels.TTS.id -> { tts?.release(); tts = null; releaseChatVoice() }
         }
         models.delete(spec)
         state = state.copy(loadNotes = state.loadNotes - spec.id)
     }
 
     // ---- engines, loaded on first use and timed ----
-    // Only one heavy group is kept in memory at a time: the listening engines (detection and recognition)
-    // or the voice. Loading one group releases the other.
+    // The engines stay loaded between uses: reloading costs several seconds each time.
 
     private fun releaseListeningEngines() {
         vad?.release(); vad = null
@@ -149,7 +153,6 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadVad(): VoiceActivityDetector {
         vad?.let { return it }
         requireFiles(VoiceModels.VAD, "silero_vad.onnx")
-        releaseVoice()
         step("Loading the voice detection model")
         val t = now()
         val engine = SileroVad(models.file(VoiceModels.VAD, "silero_vad.onnx").absolutePath)
@@ -165,7 +168,6 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
             "encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.int8.onnx",
             "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt",
         )
-        releaseVoice()
         step("Loading the speech recognition model")
         val t = now()
         val engine = SherpaRecognizer(models.dir(VoiceModels.ASR))
@@ -180,7 +182,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
             VoiceModels.TTS,
             "model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-gb-en.txt", "espeak-ng-data", "dict",
         )
-        releaseListeningEngines()
+        releaseChatVoice()
         step("Loading Alfred's voice model")
         val t = now()
         val engine = KokoroSynthesizer(models.dir(VoiceModels.TTS), state.ttsThreads)
@@ -189,10 +191,12 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
         return engine
     }
 
-    /** Changes how many processor threads Alfred's voice uses; the voice reloads on next use. */
+    /** Changes how many processor threads Alfred's voice uses (here and in chat); it reloads on next use. */
     fun setTtsThreads(threads: Int) {
         if (state.listening || state.playingSid != null || state.smokeRunning != null) return
         releaseVoice()
+        settings.ttsThreads = threads
+        releaseChatVoice()
         state = state.copy(ttsThreads = threads, ttsResults = emptyMap())
     }
 
@@ -227,6 +231,8 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // Each check loads its engine on its own and frees it afterwards, so a crash points at one part only.
 
     private fun smokeVad(): String {
         requireFiles(VoiceModels.VAD, "silero_vad.onnx")
@@ -281,6 +287,7 @@ class VoiceLabViewModel(app: Application) : AndroidViewModel(app) {
         )
         releaseListeningEngines()
         releaseVoice()
+        releaseChatVoice()
         step("Crash check, Alfred's voice: loading the model")
         val engine = KokoroSynthesizer(models.dir(VoiceModels.TTS), state.ttsThreads)
         try {

@@ -3,13 +3,19 @@ package com.alfred.app
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import com.alfred.app.voice.AlfredSpeaker
 import java.util.Locale
 
-/** Speech to text (device speech recognizer) and text to speech (device TTS engine). Main thread only. */
+/**
+ * Speech to text (device speech recognizer) and text to speech. Replies are spoken with the Kokoro voice
+ * chosen in Voice Lab when it is downloaded, otherwise with the phone's own voice. Main thread only.
+ */
 class Voice(
     private val context: Context,
     private val onText: (String) -> Unit,
@@ -21,6 +27,8 @@ class Voice(
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var pendingSpeech: String? = null
+    private val speaker = AlfredSpeaker.get(context)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {}
@@ -62,6 +70,8 @@ class Voice(
             onProblem("Speech recognition is not available on this phone.")
             return
         }
+        // Load Alfred's voice while you talk, so the reply does not wait for it.
+        speaker.warmUp()
         val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also {
             it.setRecognitionListener(listener)
             recognizer = it
@@ -82,6 +92,13 @@ class Voice(
     fun speak(text: String) {
         val clean = text.replace(Regex("[*_#`>]"), "").trim()
         if (clean.isEmpty()) return
+        pendingSpeech = null
+        tts?.stop()
+        val handled = speaker.speak(clean) { mainHandler.post { speakWithPhoneVoice(clean) } }
+        if (!handled) speakWithPhoneVoice(clean)
+    }
+
+    private fun speakWithPhoneVoice(clean: String) {
         val engine = tts
         if (engine == null) {
             pendingSpeech = clean
@@ -101,6 +118,7 @@ class Voice(
     }
 
     fun stopSpeaking() {
+        speaker.stop()
         pendingSpeech = null
         tts?.stop()
     }
@@ -108,6 +126,7 @@ class Voice(
     fun shutdown() {
         recognizer?.destroy()
         recognizer = null
+        speaker.release()
         tts?.shutdown()
         tts = null
     }
