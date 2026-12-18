@@ -24,7 +24,8 @@ class SpeechStreamCutter {
         val out = ArrayList<String>()
         while (buffer.isNotEmpty()) {
             val end = nextCut(final) ?: break
-            val piece = buffer.substring(0, end).replace(SPACES, " ").trim()
+            // A list bullet at the start of a line is not read aloud.
+            val piece = buffer.substring(0, end).replace(SPACES, " ").trim().replace(BULLET, "")
             buffer.delete(0, end)
             if (piece.any { it.isLetterOrDigit() }) {
                 out.add(piece)
@@ -59,6 +60,7 @@ class SpeechStreamCutter {
     private companion object {
         val MARKDOWN = Regex("[*_#`>]")
         val SPACES = Regex("\\s+")
+        val BULLET = Regex("^[-\u2022]\\s+")
 
         /** A sentence ends at . ! ? followed by a space, so decimals like 0.5 stay whole; a line also ends a piece. */
         val STRONG = Regex("[.!?\u2026]+[\"')\\]]*(?=\\s)|\\n")
