@@ -19,4 +19,12 @@ class VoiceSettingsRepository(context: Context) {
     var ttsThreads: Int
         get() = prefs.getInt("tts_threads", 2).coerceIn(1, 6)
         set(value) = prefs.edit().putInt("tts_threads", value.coerceIn(1, 6)).apply()
+
+    /**
+     * Which voice speaks chat replies: "phone" (the phone's own voice, starts at once) or "alfred" (the
+     * Kokoro voice chosen in Voice Lab, nicer but slower to start on many phones).
+     */
+    var chatVoice: String
+        get() = prefs.getString("chat_voice", null) ?: "phone"
+        set(value) = prefs.edit().putString("chat_voice", value).apply()
 }

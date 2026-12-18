@@ -13,14 +13,15 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Speaks chat replies with the Kokoro voice chosen in Voice Lab. One instance for the whole app.
  *
- * Kokoro can be slower than real time on a phone, so the design (adapted from the Jarvis project, see
- * THIRD_PARTY_NOTICES.md) is:
+ * A reply is spoken while it is still being written: the caller [begin]s an utterance, [feed]s pieces of
+ * text as they arrive and [end]s it. Kokoro can be slower than real time on a phone, so (design adapted from
+ * the Jarvis project, see THIRD_PARTY_NOTICES.md):
  * - speech is made on one thread and played on another, so the next piece is made while this one plays;
- * - the first piece is short (at most [FIRST_PIECE] characters, cut at a comma), so speech starts early;
+ * - the first piece is short, so speech starts as early as possible;
  * - later pieces are sized to how fast this phone has been making speech ([SpeechPacer]);
- * - playback is held back just long enough that the rest can be made before the speech runs dry, up to
- *   [HOLD_CAP_SECONDS], so a reply does not stop and start mid-sentence;
  * - the model stays loaded between replies and is freed after [IDLE_UNLOAD_MS] without speech.
+ * Playback starts as soon as the first piece is made. If the voice is slower than real time there are short
+ * pauses between pieces; Voice Lab offers the phone's own voice as the instant alternative.
  */
 class AlfredSpeaker private constructor(private val app: Context) {
     companion object {
@@ -32,9 +33,8 @@ class AlfredSpeaker private constructor(private val app: Context) {
             }
 
         private const val KOKORO_RATE = 24_000
-        private const val FIRST_PIECE = 40
+        private const val FIRST_PIECE = 24
         private const val MAX_PIECE = 150
-        private const val HOLD_CAP_SECONDS = 6.0
         private const val IDLE_UNLOAD_MS = 600_000L
     }
 
@@ -47,15 +47,18 @@ class AlfredSpeaker private constructor(private val app: Context) {
         Thread(r, "alfred-voice-player").apply { priority = Thread.MAX_PRIORITY }
     }
     private val generation = AtomicInteger(0)
-    private val end = FloatArray(0)
+    private val endAudio = FloatArray(0)
+    private val endText = String(charArrayOf('\u0000'))
 
-    @Volatile private var speed = VoiceSpeed()
+    @Volatile private var voiceSpeed = VoiceSpeed()
     @Volatile private var engine: SpeechSynthesizer? = null
     @Volatile private var loadedThreads = 0
     @Volatile private var player: PcmPlayer? = null
+    @Volatile private var current: Utterance? = null
     private var unloadTask: ScheduledFuture<*>? = null // used on the maker thread only
 
     private class Utterance(val gen: Int) {
+        val texts = LinkedBlockingQueue<String>()
         val audio = LinkedBlockingQueue<FloatArray>()
         @Volatile var madeAudio = false
     }
@@ -73,16 +76,34 @@ class AlfredSpeaker private constructor(private val app: Context) {
     }
 
     /**
-     * Starts speaking [text], replacing anything already being said. Returns false if the voice is not
-     * downloaded; [onFailure] is called (from a background thread) if nothing could be spoken.
+     * Starts a new utterance, replacing anything being said. Returns false if the voice is not downloaded.
+     * [onFailure] is called (from a background thread) if nothing could be spoken.
      */
-    fun speak(text: String, onFailure: () -> Unit): Boolean {
+    fun begin(onFailure: () -> Unit): Boolean {
         if (!isAvailable()) return false
         val gen = generation.incrementAndGet()
         player?.stopNow()
         val utterance = Utterance(gen)
+        current = utterance
         playerThread.execute { play(utterance) }
-        maker.execute { make(utterance, text, onFailure) }
+        maker.execute { make(utterance, onFailure) }
+        return true
+    }
+
+    /** Adds text to speak to the current utterance. */
+    fun feed(piece: String) {
+        current?.texts?.add(piece)
+    }
+
+    /** No more text is coming for the current utterance. */
+    fun end() {
+        current?.texts?.add(endText)
+    }
+
+    fun speak(text: String, onFailure: () -> Unit): Boolean {
+        if (!begin(onFailure)) return false
+        feed(text)
+        end()
         return true
     }
 
@@ -122,67 +143,44 @@ class AlfredSpeaker private constructor(private val app: Context) {
         val created = KokoroSynthesizer(models.dir(spec), threads)
         engine = created
         loadedThreads = threads
-        speed = VoiceSpeed() // measured speed belongs to the thread count it was measured with
+        voiceSpeed = VoiceSpeed() // measured speed belongs to the thread count it was measured with
         return created
     }
 
-    /** Runs on the maker thread: makes the speech piece by piece and queues it for the player. */
-    private fun make(u: Utterance, text: String, onFailure: () -> Unit) {
+    /** Runs on the maker thread: makes each piece of text as it arrives and queues the audio for the player. */
+    private fun make(u: Utterance, onFailure: () -> Unit) {
         unloadTask?.cancel(false)
         try {
             if (u.gen != generation.get()) return
             val tts = ensureEngine()
             val sid = settings.voiceSid
-            val voiceSpeed = settings.speed
-            val pacer = SpeechPacer(speed, FIRST_PIECE, MAX_PIECE)
+            val speakingSpeed = settings.speed
+            val pacer = SpeechPacer(voiceSpeed, FIRST_PIECE, MAX_PIECE)
+            pacer.startPlaying() // audio goes to the player the moment it is made
             CrashReporter.breadcrumb(app, "Chat voice: speaking")
 
-            val start = SystemClock.elapsedRealtime()
-            val estimatedSeconds = text.length / 14.0 / voiceSpeed
-            val pending = ArrayList<FloatArray>()
-            var released = false
-            var madeMs = 0L
-
-            fun releasePending() {
-                pending.forEach { u.audio.add(it) }
-                pending.clear()
-                released = true
-                pacer.startPlaying()
-            }
-
-            makePaced(
-                text, pacer, KOKORO_RATE,
-                out = { samples ->
-                    if (u.gen != generation.get()) {
-                        false
-                    } else {
-                        u.madeAudio = true
-                        if (released) {
-                            u.audio.add(samples)
+            while (u.gen == generation.get()) {
+                val piece = u.texts.poll(50, TimeUnit.MILLISECONDS) ?: continue
+                if (piece === endText) break
+                makePaced(
+                    piece, pacer, KOKORO_RATE,
+                    out = { samples ->
+                        if (u.gen != generation.get()) {
+                            false
                         } else {
-                            // Hold playback until enough is made that the rest can be made before it runs out.
-                            pending.add(samples)
-                            madeMs += samples.size * 1000L / KOKORO_RATE
-                            val workMs = SystemClock.elapsedRealtime() - start
-                            val factor = workMs.toDouble() / madeMs
-                            val needed = if (factor > 1.0) {
-                                minOf(estimatedSeconds * (1.0 - 1.0 / factor) * 1.15, HOLD_CAP_SECONDS)
-                            } else {
-                                0.0
-                            }
-                            if (madeMs / 1000.0 >= needed) releasePending()
+                            u.madeAudio = true
+                            u.audio.add(samples)
+                            true
                         }
-                        true
-                    }
-                },
-                make = { piece, emit -> tts.synthesize(piece, sid, voiceSpeed) { chunk -> emit(chunk) } },
-            )
-            if (!released && u.gen == generation.get()) releasePending()
+                    },
+                    make = { part, emit -> tts.synthesize(part, sid, speakingSpeed) { chunk -> emit(chunk) } },
+                )
+            }
         } catch (e: Throwable) {
             Log.w("AlfredSpeaker", "Making speech failed", e)
             if (!u.madeAudio && u.gen == generation.get()) onFailure()
         } finally {
-            u.audio.add(end)
+            u.audio.add(endAudio)
             CrashReporter.clearBreadcrumb(app)
             scheduleUnload()
         }
@@ -199,7 +197,7 @@ class AlfredSpeaker private constructor(private val app: Context) {
                     break
                 }
                 val chunk = u.audio.poll(50, TimeUnit.MILLISECONDS) ?: continue
-                if (chunk === end) {
+                if (chunk === endAudio) {
                     if (frames > 0) pcm?.finish(frames)
                     break
                 }

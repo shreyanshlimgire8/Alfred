@@ -10,11 +10,16 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import com.alfred.app.voice.AlfredSpeaker
+import com.alfred.app.voice.SpeechStreamCutter
+import com.alfred.app.voice.VoiceSettingsRepository
 import java.util.Locale
 
 /**
- * Speech to text (device speech recognizer) and text to speech. Replies are spoken with the Kokoro voice
- * chosen in Voice Lab when it is downloaded, otherwise with the phone's own voice. Main thread only.
+ * Speech to text (device speech recognizer) and text to speech. Replies are spoken while they are still
+ * being written: [beginSpeech], [speakMore] for each arriving piece of text, [endSpeech].
+ *
+ * The voice is the phone's own (starts at once) or, if chosen in Voice Lab and downloaded, Alfred's Kokoro
+ * voice. Main thread only.
  */
 class Voice(
     private val context: Context,
@@ -26,9 +31,16 @@ class Voice(
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var pendingSpeech: String? = null
     private val speaker = AlfredSpeaker.get(context)
+    private val settings = VoiceSettingsRepository(context)
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var cutter: SpeechStreamCutter? = null
+    private var fed = false
+    private var useAlfred = false
+    private var phoneStarted = false
+    private var utteranceCounter = 0
+    private val phoneQueue = ArrayDeque<String>()
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {}
@@ -70,8 +82,8 @@ class Voice(
             onProblem("Speech recognition is not available on this phone.")
             return
         }
-        // Load Alfred's voice while you talk, so the reply does not wait for it.
-        speaker.warmUp()
+        // Get the chosen voice ready while you talk, so the reply does not wait for it.
+        if (settings.chatVoice == "alfred") speaker.warmUp() else ensurePhoneVoice()
         val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also {
             it.setRecognitionListener(listener)
             recognizer = it
@@ -89,38 +101,74 @@ class Voice(
         recognizer?.stopListening()
     }
 
-    fun speak(text: String) {
-        val clean = text.replace(Regex("[*_#`>]"), "").trim()
-        if (clean.isEmpty()) return
-        pendingSpeech = null
-        tts?.stop()
-        val handled = speaker.speak(clean) { mainHandler.post { speakWithPhoneVoice(clean) } }
-        if (!handled) speakWithPhoneVoice(clean)
+    // ---- speaking, piece by piece while the reply is still arriving ----
+
+    /** A reply is about to arrive. Replaces anything being said. */
+    fun beginSpeech() {
+        stopSpeaking()
+        cutter = SpeechStreamCutter()
+        fed = false
+        phoneStarted = false
+        useAlfred = settings.chatVoice == "alfred" && speaker.begin { mainHandler.post { useAlfred = false } }
+        if (!useAlfred) ensurePhoneVoice()
     }
 
-    private fun speakWithPhoneVoice(clean: String) {
-        val engine = tts
-        if (engine == null) {
-            pendingSpeech = clean
-            tts = TextToSpeech(context) { status ->
-                ttsReady = status == TextToSpeech.SUCCESS
-                if (ttsReady) {
-                    tts?.language = Locale.getDefault()
-                    pendingSpeech?.let { tts?.speak(it, TextToSpeech.QUEUE_FLUSH, null, "alfred") }
-                }
-                pendingSpeech = null
-            }
-        } else if (ttsReady) {
-            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "alfred")
-        } else {
-            pendingSpeech = clean
-        }
+    /** More of the reply arrived. */
+    fun speakMore(text: String) {
+        val c = cutter ?: return
+        if (text.isNotEmpty()) fed = true
+        c.add(text).forEach { say(it) }
+    }
+
+    /** The reply is complete. [fullText] is used only if nothing arrived piece by piece. */
+    fun endSpeech(fullText: String) {
+        val c = cutter ?: return
+        if (!fed) c.add(fullText)
+        c.flush().forEach { say(it) }
+        cutter = null
+        if (useAlfred) speaker.end()
+    }
+
+    /** Speaks a whole text at once. */
+    fun speak(text: String) {
+        beginSpeech()
+        endSpeech(text)
     }
 
     fun stopSpeaking() {
         speaker.stop()
-        pendingSpeech = null
+        cutter = null
+        phoneQueue.clear()
+        phoneStarted = false
         tts?.stop()
+    }
+
+    private fun say(piece: String) {
+        if (useAlfred) speaker.feed(piece) else speakWithPhoneVoice(piece)
+    }
+
+    private fun ensurePhoneVoice() {
+        if (tts != null) return
+        tts = TextToSpeech(context) { status ->
+            mainHandler.post {
+                ttsReady = status == TextToSpeech.SUCCESS
+                if (ttsReady) {
+                    tts?.language = Locale.getDefault()
+                    while (phoneQueue.isNotEmpty()) speakWithPhoneVoice(phoneQueue.removeFirst())
+                }
+            }
+        }
+    }
+
+    private fun speakWithPhoneVoice(piece: String) {
+        ensurePhoneVoice()
+        if (!ttsReady) {
+            phoneQueue.addLast(piece)
+            return
+        }
+        val mode = if (phoneStarted) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
+        phoneStarted = true
+        tts?.speak(piece, mode, null, "alfred-${utteranceCounter++}")
     }
 
     fun shutdown() {
