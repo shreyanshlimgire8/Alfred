@@ -17,7 +17,7 @@ class WakePhraseTest {
     fun cutsThePhraseIntoPieces() {
         assertEquals(
             "\u2581HE Y \u2581A L F RE D :2.0 #0.1 @WAKE",
-            WakePhrase.keywordLine("Hey Alfred", scores),
+            WakePhrase.keywordLine("Hey Alfred", scores)!!.lines().first(),
         )
     }
 
@@ -27,6 +27,19 @@ class WakePhraseTest {
             WakePhrase.keywordLine("Hey Alfred", scores),
             WakePhrase.keywordLine("  hey   ALFRED ", scores),
         )
+    }
+
+    @Test
+    fun alfredAlsoGetsSpellingVariants() {
+        val lines = WakePhrase.keywordLine("Hey Alfred", scores)!!.lines()
+        assertTrue(lines.size > 1)
+        assertTrue(lines.all { it.endsWith("@WAKE") })
+        assertTrue(WakePhrase.variantPhrases("Hey Alfred").contains("HEY ELFRED"))
+    }
+
+    @Test
+    fun otherWordsGetNoVariants() {
+        assertTrue(WakePhrase.variantPhrases("Hey computer").isEmpty())
     }
 
     @Test
@@ -49,5 +62,10 @@ class WakePhraseTest {
         assertFalse(WakePhrase.isValid(""))
         assertFalse(WakePhrase.isValid("Hey 4 you"))
         assertFalse(WakePhrase.isValid("one two three four five"))
+    }
+
+    @Test
+    fun showsLearnedPiecesAsWords() {
+        assertEquals("HEY ALFRED", WakeEnroller.readable(listOf("\u2581HE", "Y", "\u2581A", "L", "F", "RE", "D")))
     }
 }

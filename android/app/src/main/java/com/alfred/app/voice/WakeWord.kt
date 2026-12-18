@@ -52,6 +52,9 @@ class WakeSettings(context: Context) {
 object WakePhrase {
     const val DEFAULT = "Hey Alfred"
 
+    /** Other ways the model may hear a word, for phones and voices that say it a little differently. */
+    private val VARIANTS = mapOf("ALFRED" to listOf("ELFRED", "ALFRID", "ALFORD", "ALPHRED"))
+
     fun clean(raw: String): String = raw.trim().replace(Regex("\\s+"), " ")
 
     /** One to four words made of letters only. Numbers and symbols can't be matched by the model. */
@@ -69,11 +72,33 @@ object WakePhrase {
         return scores
     }
 
+    /** The phrase with one word swapped for each known alternative spelling. */
+    fun variantPhrases(phrase: String): List<String> {
+        val words = clean(phrase).uppercase().split(" ")
+        val out = ArrayList<String>()
+        words.forEachIndexed { i, word ->
+            VARIANTS[word]?.forEach { alternative ->
+                out.add(words.toMutableList().also { it[i] = alternative }.joinToString(" "))
+            }
+        }
+        return out
+    }
+
     /**
-     * The keyword line for [phrase]: each word is cut into the model's pieces by the highest total score,
-     * for example `▁HE Y ▁A L F RE D :2.0 #0.1 @WAKE`. Null if a word can't be written with the pieces.
+     * The keyword lines for [phrase], one per line of the result: the phrase itself, then the spelling
+     * variants that can be written with the model's pieces. Null if the phrase itself can't be written.
      */
     fun keywordLine(phrase: String, scores: Map<String, Float>, boost: Float = 2.0f, threshold: Float = 0.1f): String? {
+        val base = lineFor(phrase, scores, boost, threshold) ?: return null
+        val extra = variantPhrases(phrase).mapNotNull { lineFor(it, scores, boost, threshold) }
+        return (listOf(base) + extra).joinToString("\n")
+    }
+
+    /**
+     * One keyword line: each word is cut into the model's pieces by the highest total score, for example
+     * `▁HE Y ▁A L F RE D :2.0 #0.1 @WAKE`. Null if a word can't be written with the pieces.
+     */
+    private fun lineFor(phrase: String, scores: Map<String, Float>, boost: Float, threshold: Float): String? {
         val pieces = ArrayList<String>()
         for (word in clean(phrase).uppercase().split(" ")) {
             val input = "\u2581" + word
@@ -107,7 +132,11 @@ object WakePhrase {
         parseScores(context.assets.open("wake-pieces.txt").bufferedReader().use { it.readLines() })
 }
 
-/** Keyword spotting over a 16 kHz microphone stream. Feed it chunks; it says when the phrase was heard. */
+/**
+ * Keyword spotting over a 16 kHz microphone stream. Feed it chunks; it says when the phrase was heard.
+ * Besides [keywordLine], it also uses any ways of saying the phrase learned from the user's own voice
+ * (see [WakeLearned]).
+ */
 class WakeWordEngine(private val dir: File, keywordLine: String) {
     private fun path(name: String) = File(dir, name).absolutePath
 
@@ -115,8 +144,10 @@ class WakeWordEngine(private val dir: File, keywordLine: String) {
     private val stream: OnlineStream
 
     init {
+        val threshold = Regex("#([0-9.]+)").find(keywordLine)?.groupValues?.get(1) ?: "0.1"
+        val learned = WakeLearned.readFrom(dir).map { "$it :2.0 #$threshold @WAKE" }
         val keywords = File(dir, "alfred_keywords.txt")
-        keywords.writeText(keywordLine + "\n")
+        keywords.writeText((listOf(keywordLine) + learned).joinToString("\n") + "\n")
         spotter = KeywordSpotter(
             config = KeywordSpotterConfig(
                 featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
