@@ -88,8 +88,17 @@ jobs:
           gradle testDebugUnitTest assembleRelease --no-daemon --console=plain 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            # Surface the real error as a public annotation (raw logs need a login to read).
-            err=$( (grep -E '^e: |error:| FAILED$' build.log | head -12; grep -A12 -m1 'What went wrong' build.log) | sed 's/%/%25/g' | paste -sd '|' - | cut -c1-3500)
+            # Surface the real error. Long file paths are shortened so the message fits, and the full list
+            # is also written to the run summary, which is public (raw logs need a login to read).
+            short='s|file:///home/runner/work/Alfred/Alfred/android/app/src/[a-zA-Z]*/java/com/alfred/app/||'
+            {
+              echo '## Build errors'
+              echo '```'
+              grep -E '^e: |error:| FAILED$' build.log | sed "$short" | head -40
+              grep -A12 -m1 'What went wrong' build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            err=$( (grep -E '^e: |error:| FAILED$' build.log | sed "$short" | head -12; grep -A12 -m1 'What went wrong' build.log) | sed 's/%/%25/g' | paste -sd '|' - | cut -c1-3500)
             echo "::error title=Gradle build failed::${err}"
             exit 1
           fi
