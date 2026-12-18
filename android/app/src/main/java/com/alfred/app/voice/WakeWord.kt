@@ -108,7 +108,7 @@ object WakePhrase {
 }
 
 /** Keyword spotting over a 16 kHz microphone stream. Feed it chunks; it says when the phrase was heard. */
-class WakeWordEngine(dir: File, keywordLine: String) {
+class WakeWordEngine(private val dir: File, keywordLine: String) {
     private fun path(name: String) = File(dir, name).absolutePath
 
     private val spotter: KeywordSpotter
