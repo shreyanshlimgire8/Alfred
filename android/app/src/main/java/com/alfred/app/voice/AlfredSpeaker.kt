@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * text as they arrive and [end]s it. Kokoro can be slower than real time on a phone, so (design adapted from
  * the Jarvis project, see THIRD_PARTY_NOTICES.md):
  * - speech is made on one thread and played on another, so the next piece is made while this one plays;
- * - the first piece is short, so speech starts as early as possible;
+ * - the first piece is very short, so speech starts as early as possible;
  * - later pieces are sized to how fast this phone has been making speech ([SpeechPacer]);
  * - the model stays loaded between replies and is freed after [IDLE_UNLOAD_MS] without speech.
  * Playback starts as soon as the first piece is made. If the voice is slower than real time there are short
@@ -33,7 +33,7 @@ class AlfredSpeaker private constructor(private val app: Context) {
             }
 
         private const val KOKORO_RATE = 24_000
-        private const val FIRST_PIECE = 24
+        private const val FIRST_PIECE = 14
         private const val MAX_PIECE = 150
         private const val IDLE_UNLOAD_MS = 600_000L
     }
@@ -205,6 +205,7 @@ class AlfredSpeaker private constructor(private val app: Context) {
                     pcm = it
                     player = it
                 }
+                if (frames == 0L) ReplyTiming.sound()
                 p.write(chunk)
                 frames += chunk.size
             }

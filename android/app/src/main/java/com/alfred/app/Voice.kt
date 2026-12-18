@@ -9,7 +9,9 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import com.alfred.app.voice.AlfredSpeaker
+import com.alfred.app.voice.ReplyTiming
 import com.alfred.app.voice.SpeechStreamCutter
 import com.alfred.app.voice.VoiceSettingsRepository
 import java.util.Locale
@@ -47,7 +49,9 @@ class Voice(
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {}
+        override fun onEndOfSpeech() {
+            ReplyTiming.endOfSpeech()
+        }
         override fun onEvent(eventType: Int, params: Bundle?) {}
 
         override fun onError(error: Int) {
@@ -66,6 +70,7 @@ class Voice(
 
         override fun onResults(results: Bundle?) {
             onListeningChanged(false)
+            ReplyTiming.textReady()
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
             if (!text.isNullOrBlank()) onText(text)
         }
@@ -92,6 +97,9 @@ class Voice(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            // Decide sooner that you have finished talking (the usual wait is about two seconds).
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
         }
         onListeningChanged(true)
         r.startListening(intent)
@@ -106,6 +114,7 @@ class Voice(
     /** A reply is about to arrive. Replaces anything being said. */
     fun beginSpeech() {
         stopSpeaking()
+        ReplyTiming.sent()
         cutter = SpeechStreamCutter()
         fed = false
         phoneStarted = false
@@ -116,14 +125,20 @@ class Voice(
     /** More of the reply arrived. */
     fun speakMore(text: String) {
         val c = cutter ?: return
-        if (text.isNotEmpty()) fed = true
+        if (text.isNotEmpty()) {
+            fed = true
+            ReplyTiming.firstWord()
+        }
         c.add(text).forEach { say(it) }
     }
 
     /** The reply is complete. [fullText] is used only if nothing arrived piece by piece. */
     fun endSpeech(fullText: String) {
         val c = cutter ?: return
-        if (!fed) c.add(fullText)
+        if (!fed) {
+            ReplyTiming.firstWord()
+            c.add(fullText)
+        }
         c.flush().forEach { say(it) }
         cutter = null
         if (useAlfred) speaker.end()
@@ -144,6 +159,7 @@ class Voice(
     }
 
     private fun say(piece: String) {
+        ReplyTiming.firstPiece()
         if (useAlfred) speaker.feed(piece) else speakWithPhoneVoice(piece)
     }
 
@@ -154,6 +170,16 @@ class Voice(
                 ttsReady = status == TextToSpeech.SUCCESS
                 if (ttsReady) {
                     tts?.language = Locale.getDefault()
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            ReplyTiming.sound()
+                        }
+
+                        override fun onDone(utteranceId: String?) {}
+
+                        @Deprecated("Required by the base class")
+                        override fun onError(utteranceId: String?) {}
+                    })
                     while (phoneQueue.isNotEmpty()) speakWithPhoneVoice(phoneQueue.removeFirst())
                 }
             }
