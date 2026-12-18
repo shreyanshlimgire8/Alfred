@@ -275,6 +275,9 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
                 sending = true,
                 error = null,
             )
+            // Speak as the words arrive instead of waiting for the whole reply.
+            val speakIt = viaVoice || state.speakReplies
+            if (speakIt) voice.beginSpeech()
             var finalText = ""
             try {
                 val zone = ZoneId.systemDefault()
@@ -282,7 +285,10 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
                 backend.chatStream(state.activeId, msg, now, zone.id).collect { ev ->
                     when (ev) {
                         is ChatEvent.Meta -> state = state.copy(activeId = ev.conversationId, title = ev.title)
-                        is ChatEvent.Delta -> updateLast { it.copy(content = it.content + ev.text) }
+                        is ChatEvent.Delta -> {
+                            updateLast { it.copy(content = it.content + ev.text) }
+                            if (speakIt) voice.speakMore(ev.text)
+                        }
                         is ChatEvent.Action -> {
                             updateLast { it.copy(actions = it.actions + ev.item) }
                             runAction(ev.item)
@@ -290,13 +296,13 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
                         is ChatEvent.Done -> {
                             finalText = ev.message.content
                             updateLast { it.copy(id = ev.message.id, content = ev.message.content) }
+                            if (speakIt) voice.endSpeech(ev.message.content)
                         }
                         is ChatEvent.Failure -> throw ApiException(500, ev.detail)
                     }
                 }
                 state = state.copy(sending = false)
                 loadConversations()
-                if (finalText.isNotBlank() && (viaVoice || state.speakReplies)) voice.speak(finalText)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -307,6 +313,7 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
                     state.messages
                 }
                 state = state.copy(messages = messages, sending = false)
+                if (speakIt) voice.stopSpeaking()
                 handleError(e)
             }
         }

@@ -8,25 +8,34 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.ToneGenerator
+import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.alfred.app.CrashReporter
 import com.alfred.app.MainActivity
+import kotlin.math.abs
+import kotlin.math.max
 
 /**
  * Listens for the wake phrase in the background. It holds the microphone only while Alfred is closed and
  * not paused; while Alfred is open the Mic button is used instead. A foreground service with a visible
  * notification (Pause and Stop buttons), as Android requires for background microphone use.
+ *
+ * Battery: the keyword model is tiny and runs on one thread. Audio is read in 0.4 second blocks so the
+ * processor wakes about twice a second, not ten times. Listening stops by itself while battery saver is on
+ * or the battery is under 15% and not charging. [WakeStatus] shows the measured processor use.
  *
  * On hearing the phrase it plays a short beep, posts a "Tap to talk" notification and tries to open Alfred.
  * Android 10 and newer usually refuse to let a background service open a window, so the notification is the
@@ -43,6 +52,7 @@ class WakeWordService : Service() {
         private const val ID_LISTEN = 41
         private const val ID_HEARD = 42
         private const val TAG = "WakeWordService"
+        private const val LOW_BATTERY_PERCENT = 15
 
         /** Set by the main screen: true while Alfred is visible. */
         @Volatile var appVisible = false
@@ -61,6 +71,7 @@ class WakeWordService : Service() {
     }
 
     private lateinit var settings: WakeSettings
+    private lateinit var tuning: WakeTuning
     private lateinit var notes: NotificationManager
 
     @Volatile private var alive = false
@@ -69,11 +80,17 @@ class WakeWordService : Service() {
     private var worker: Thread? = null
     @Volatile private var shownStatus = ""
 
+    private var guardCheckedAt = 0L
+    private var guardReason: String? = null
+    private var cpuLastAt = 0L
+    private var cpuLastThread = 0L
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         settings = WakeSettings(this)
+        tuning = WakeTuning(this)
         notes = getSystemService(NotificationManager::class.java)
         notes.createNotificationChannel(
             NotificationChannel(CHANNEL_LISTEN, "Listening for the wake word", NotificationManager.IMPORTANCE_LOW),
@@ -104,9 +121,13 @@ class WakeWordService : Service() {
             shownStatus = current
         } catch (e: Exception) {
             Log.w(TAG, "Could not start in the foreground", e)
+            WakeStatus.problem = "Android would not start the background listener: ${e.message ?: e.javaClass.simpleName}"
             stopSelf()
             return START_NOT_STICKY
         }
+        WakeStatus.running = true
+        WakeStatus.state = current
+        WakeStatus.problem = null
         if (worker == null) {
             alive = true
             worker = Thread({ loop() }, "alfred-wake").also { it.start() }
@@ -114,15 +135,49 @@ class WakeWordService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Swiping Alfred away from recent apps must not stop the wake word; the notification stays.
+        Log.i(TAG, "Alfred was swiped away; the wake word keeps listening")
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         alive = false
         worker?.interrupt()
+        WakeStatus.running = false
+        WakeStatus.state = "Off"
         super.onDestroy()
     }
+
+    // ---- when to listen ----
+
+    /** Why listening should pause to save battery, or null. Checked at most every 5 seconds. */
+    private fun savingReason(): String? {
+        val now = SystemClock.elapsedRealtime()
+        if (now - guardCheckedAt < 5_000) return guardReason
+        guardCheckedAt = now
+        guardReason = when {
+            getSystemService(PowerManager::class.java).isPowerSaveMode -> "battery saver is on"
+            batteryLow() -> "the battery is under $LOW_BATTERY_PERCENT%"
+            else -> null
+        }
+        return guardReason
+    }
+
+    private fun batteryLow(): Boolean {
+        val info = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
+        val level = info.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = info.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        val plugged = info.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        return !plugged && level >= 0 && scale > 0 && level * 100 / scale < LOW_BATTERY_PERCENT
+    }
+
+    private fun shouldListen(): Boolean = !paused && !appVisible && savingReason() == null
 
     private fun status(): String = when {
         paused -> "Paused"
         appVisible -> "Waiting while Alfred is open"
+        savingReason() != null -> "Paused to save battery (${savingReason()})"
         else -> "Listening for \"${settings.phrase}\""
     }
 
@@ -149,6 +204,7 @@ class WakeWordService : Service() {
 
     private fun refreshStatus() {
         val current = status()
+        WakeStatus.state = current
         if (current == shownStatus) return
         shownStatus = current
         runCatching { notes.notify(ID_LISTEN, listenNotification(current)) }
@@ -157,16 +213,17 @@ class WakeWordService : Service() {
     private fun loop() {
         var engine: WakeWordEngine? = null
         try {
+            WakeStatus.state = "Loading the wake word model"
             val models = ModelManager(applicationContext)
             if (!models.isInstalled(WakeModels.KWS)) {
-                postProblem("The wake word model is not downloaded. Open Voice Lab to download it.")
-                stopSelf()
+                fail("The wake word model is not downloaded. Open Voice Lab to download it.")
                 return
             }
-            val line = WakePhrase.keywordLine(settings.phrase, WakePhrase.loadScores(this))
+            val line = WakePhrase.keywordLine(
+                settings.phrase, WakePhrase.loadScores(this), threshold = tuning.threshold,
+            )
             if (line == null) {
-                postProblem("The wake phrase can't be recognised. Choose a phrase of one to four plain words.")
-                stopSelf()
+                fail("The wake phrase can't be recognised. Choose a phrase of one to four plain words.")
                 return
             }
             CrashReporter.breadcrumb(this, "Wake word: loading the keyword model")
@@ -176,13 +233,13 @@ class WakeWordService : Service() {
 
             while (alive) {
                 refreshStatus()
-                if (paused || appVisible || SystemClock.elapsedRealtime() < cooldownUntil) {
-                    Thread.sleep(250)
+                if (!shouldListen() || SystemClock.elapsedRealtime() < cooldownUntil) {
+                    Thread.sleep(500)
                     continue
                 }
                 if (listenOnce(loaded)) {
                     onWake()
-                } else if (alive && !paused && !appVisible) {
+                } else if (alive && shouldListen()) {
                     Thread.sleep(1000) // the microphone was not available; try again shortly
                 }
             }
@@ -190,12 +247,17 @@ class WakeWordService : Service() {
             // service is stopping
         } catch (e: Throwable) {
             Log.e(TAG, "Wake word stopped", e)
-            postProblem("The wake word stopped: ${e.message ?: e.javaClass.simpleName}")
-            stopSelf()
+            fail("The wake word stopped: ${e.message ?: e.javaClass.simpleName}")
         } finally {
             runCatching { engine?.release() }
             CrashReporter.clearBreadcrumb(this)
         }
+    }
+
+    private fun fail(text: String) {
+        WakeStatus.problem = text
+        postProblem(text)
+        stopSelf()
     }
 
     /** Listens until the phrase is heard (true) or Alfred should let go of the microphone (false). */
@@ -210,19 +272,24 @@ class WakeWordService : Service() {
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_FLOAT,
-                maxOf(minBuffer, SAMPLE_RATE * 2),
+                maxOf(minBuffer, SAMPLE_RATE * 4),
             )
         } catch (e: SecurityException) {
+            WakeStatus.problem = "The microphone permission is missing."
             return false
         }
         if (record.state != AudioRecord.STATE_INITIALIZED) {
             record.release()
+            WakeStatus.problem = "The microphone could not be opened (another app may be using it)."
             return false
         }
         try {
             record.startRecording()
-            val buffer = FloatArray(SAMPLE_RATE / 10)
-            while (alive && !paused && !appVisible) {
+            WakeStatus.problem = null
+            cpuLastAt = 0L
+            // 0.4 second blocks: the processor wakes about twice a second instead of ten times.
+            val buffer = FloatArray(SAMPLE_RATE * 2 / 5)
+            while (alive && shouldListen()) {
                 var filled = 0
                 while (filled < buffer.size && alive) {
                     val n = record.read(buffer, filled, buffer.size - filled, AudioRecord.READ_BLOCKING)
@@ -230,6 +297,8 @@ class WakeWordService : Service() {
                     filled += n
                 }
                 if (engine.accept(buffer)) return true
+                trackCpu()
+                refreshStatus()
             }
         } finally {
             try {
@@ -242,7 +311,24 @@ class WakeWordService : Service() {
         return false
     }
 
+    /** Measures the share of one core this listening thread uses, over 10 second windows. */
+    private fun trackCpu() {
+        val now = SystemClock.elapsedRealtime()
+        val thread = SystemClock.currentThreadTimeMillis()
+        if (cpuLastAt == 0L) {
+            cpuLastAt = now
+            cpuLastThread = thread
+            return
+        }
+        if (now - cpuLastAt < 10_000) return
+        WakeStatus.cpuPercent = 100f * (thread - cpuLastThread) / (now - cpuLastAt)
+        cpuLastAt = now
+        cpuLastThread = thread
+    }
+
     private fun onWake() {
+        WakeStatus.heardCount += 1
+        WakeStatus.lastHeardAt = System.currentTimeMillis()
         cooldownUntil = SystemClock.elapsedRealtime() + 4_000
         runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80).startTone(ToneGenerator.TONE_PROP_ACK, 200) }
         val open = Intent(this, MainActivity::class.java).apply {
