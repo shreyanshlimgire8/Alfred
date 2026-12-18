@@ -40,7 +40,9 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
-/** Download, phrase, sensitivity, on/off switch, live status and a test for the "Hey Alfred" wake word. */
+private const val TEACH_ROUNDS = 5
+
+/** Download, phrase, voice learning, sensitivity, on/off switch, live status and a test for the wake word. */
 @Composable
 fun WakeWordPanel(vm: VoiceLabViewModel) {
     val ctx = LocalContext.current
@@ -62,6 +64,10 @@ fun WakeWordPanel(vm: VoiceLabViewModel) {
     var testLevel by remember { mutableStateOf(0f) }
     var testHeard by remember { mutableStateOf(0) }
     var testResult by remember { mutableStateOf<String?>(null) }
+
+    var teaching by remember { mutableStateOf(false) }
+    var teachNote by remember { mutableStateOf<String?>(null) }
+    var learnedCount by remember { mutableStateOf(if (installed) WakeLearned.read(ctx).size else 0) }
 
     // Refresh the live status once a second while this screen is open.
     var tick by remember { mutableStateOf(0) }
@@ -103,6 +109,8 @@ fun WakeWordPanel(vm: VoiceLabViewModel) {
         WakeWordService.stop(ctx)
         WakeWordService.start(ctx)
     }
+
+    fun micAllowed() = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     Text("Wake word", style = MaterialTheme.typography.titleMedium)
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -152,6 +160,70 @@ fun WakeWordPanel(vm: VoiceLabViewModel) {
                             },
                         ) { Text("Save phrase") }
                     }
+
+                    // Teach the model how it hears this voice: the most effective way to make it reliable.
+                    Text("Teach Alfred your voice", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Say the phrase $TEACH_ROUNDS times, one recording each, the way you normally would. Alfred " +
+                            "learns how the model hears you and uses that. Learned so far: $learnedCount.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = !teaching && !testing,
+                            onClick = {
+                                if (!micAllowed()) {
+                                    message = "Switch the wake word on once to allow the microphone, then teach."
+                                } else {
+                                    message = null
+                                    teaching = true
+                                    testLevel = 0f
+                                    scope.launch {
+                                        val learned = ArrayList<String>()
+                                        try {
+                                            for (round in 1..TEACH_ROUNDS) {
+                                                teachNote = "Round $round of $TEACH_ROUNDS: get ready..."
+                                                delay(900)
+                                                teachNote = "Round $round of $TEACH_ROUNDS: say \"${settings.phrase}\" now"
+                                                val pieces = WakeEnroller(ctx).listen(2.6f) { testLevel = it }
+                                                val heardAs = WakeEnroller.readable(pieces)
+                                                if (pieces.size in 3..14) learned.add(pieces.joinToString(" "))
+                                                teachNote = "Round $round heard: " + heardAs.ifBlank { "(nothing clear)" }
+                                                delay(1100)
+                                            }
+                                            if (learned.isEmpty()) {
+                                                teachNote = "I could not hear clear speech. Try again closer to the microphone."
+                                            } else {
+                                                WakeLearned.save(ctx, learned)
+                                                learnedCount = WakeLearned.read(ctx).size
+                                                teachNote = "Learned ${learned.distinct().size} way(s) you say it. Now try the test below."
+                                                restartIfOn()
+                                            }
+                                        } catch (e: Exception) {
+                                            teachNote = "Teaching failed: ${e.message ?: e.javaClass.simpleName}"
+                                        }
+                                        teaching = false
+                                        testLevel = 0f
+                                    }
+                                }
+                            },
+                        ) { Text(if (teaching) "Teaching..." else "Teach my voice") }
+                        if (learnedCount > 0) {
+                            TextButton(
+                                enabled = !teaching,
+                                onClick = {
+                                    WakeLearned.clear(ctx)
+                                    learnedCount = 0
+                                    teachNote = "Forgot the learned voice."
+                                    restartIfOn()
+                                },
+                            ) { Text("Forget my voice") }
+                        }
+                    }
+                    if (teaching) {
+                        LinearProgressIndicator(progress = { (testLevel * 4f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    }
+                    teachNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
                     Text(
                         "Sensitivity: ${(sensitivity * 100).toInt()}%  (higher hears you more easily but may " +
@@ -227,9 +299,9 @@ fun WakeWordPanel(vm: VoiceLabViewModel) {
 
                     // A test inside Alfred: checks that the phrase is heard, separately from the background listener.
                     Button(
-                        enabled = !testing,
+                        enabled = !testing && !teaching,
                         onClick = {
-                            if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            if (!micAllowed()) {
                                 message = "Switch the wake word on once to allow the microphone, then test."
                             } else {
                                 message = null

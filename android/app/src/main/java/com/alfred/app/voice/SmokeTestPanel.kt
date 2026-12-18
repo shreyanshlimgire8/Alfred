@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,10 +26,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 
 /**
- * Chat voice choice, wake word controls, Alfred's voice speed setting, and one-part-at-a-time checks. If
- * Alfred closes during a check, the crash box on the next launch names the part that was running.
+ * Chat voice choice with timing of the last reply, wake word controls, Alfred's voice speed setting, and
+ * one-part-at-a-time checks. If Alfred closes during a check, the crash box on the next launch names the
+ * part that was running.
  */
 @Composable
 fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
@@ -36,6 +39,14 @@ fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
     val vm: VoiceLabViewModel = viewModel()
     val voiceSettings = remember { VoiceSettingsRepository(ctx) }
     var chatVoice by remember { mutableStateOf(voiceSettings.chatVoice) }
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000)
+            tick++
+        }
+    }
+    val timing = remember(tick) { ReplyTiming.summary() }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) onRun(Smoke.MIC)
     }
@@ -69,6 +80,10 @@ fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
                     label = { Text("Alfred's voice") },
                 )
             }
+            Text(
+                timing ?: "Send a message by voice in chat, then come back here to see where the time went.",
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 
