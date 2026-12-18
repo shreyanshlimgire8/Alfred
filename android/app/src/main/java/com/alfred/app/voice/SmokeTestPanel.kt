@@ -16,6 +16,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -23,18 +27,50 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 /**
- * Runs one part of the voice system at a time with a tiny test. If Alfred closes during a test, the crash
- * box on the next launch names the part that was running, so the failing piece is obvious. Also holds the
- * processor-thread setting for Alfred's voice and the wake word controls.
+ * Chat voice choice, wake word controls, Alfred's voice speed setting, and one-part-at-a-time checks. If
+ * Alfred closes during a check, the crash box on the next launch names the part that was running.
  */
 @Composable
 fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
     val ctx = LocalContext.current
     val vm: VoiceLabViewModel = viewModel()
+    val voiceSettings = remember { VoiceSettingsRepository(ctx) }
+    var chatVoice by remember { mutableStateOf(voiceSettings.chatVoice) }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) onRun(Smoke.MIC)
     }
     val idle = state.smokeRunning == null && !state.listening && state.playingSid == null
+
+    Text("Voice in chat", style = MaterialTheme.typography.titleMedium)
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+        Column(Modifier.padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Replies are spoken while they are still being written. The phone's voice starts almost at once. " +
+                    "Alfred's voice (the one chosen below) sounds better but needs a second or two for each piece " +
+                    "on many phones, so there can be short pauses.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = chatVoice == "phone",
+                    onClick = {
+                        chatVoice = "phone"
+                        voiceSettings.chatVoice = "phone"
+                        AlfredSpeaker.get(ctx).release() // frees the memory Alfred's voice was using
+                    },
+                    label = { Text("Phone voice (instant)") },
+                )
+                FilterChip(
+                    selected = chatVoice == "alfred",
+                    onClick = {
+                        chatVoice = "alfred"
+                        voiceSettings.chatVoice = "alfred"
+                    },
+                    label = { Text("Alfred's voice") },
+                )
+            }
+        }
+    }
 
     WakeWordPanel(vm)
 

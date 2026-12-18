@@ -1,8 +1,10 @@
 package com.alfred.app.voice
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -15,26 +17,36 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
 
-/** Download, phrase and on/off switch for the "Hey Alfred" wake word. */
+/** Download, phrase, sensitivity, on/off switch, live status and a test for the "Hey Alfred" wake word. */
 @Composable
 fun WakeWordPanel(vm: VoiceLabViewModel) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val settings = remember { WakeSettings(ctx) }
+    val tuning = remember { WakeTuning(ctx) }
     val spec = WakeModels.KWS
     val states by vm.models.states.collectAsState()
     val installed = vm.models.isInstalled(spec)
@@ -43,7 +55,24 @@ fun WakeWordPanel(vm: VoiceLabViewModel) {
     var enabled by remember { mutableStateOf(settings.enabled && installed) }
     var phrase by remember { mutableStateOf(settings.phrase) }
     var savedPhrase by remember { mutableStateOf(settings.phrase) }
+    var sensitivity by remember { mutableStateOf(tuning.sensitivity) }
     var message by remember { mutableStateOf<String?>(null) }
+
+    var testing by remember { mutableStateOf(false) }
+    var testLevel by remember { mutableStateOf(0f) }
+    var testHeard by remember { mutableStateOf(0) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+
+    // Refresh the live status once a second while this screen is open.
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000)
+            tick++
+        }
+    }
+    val live = remember(tick) { WakeStatus.snapshot() }
+    val notificationsOn = remember(tick) { NotificationManagerCompat.from(ctx).areNotificationsEnabled() }
 
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
         if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -69,13 +98,20 @@ fun WakeWordPanel(vm: VoiceLabViewModel) {
         WakeWordService.stop(ctx)
     }
 
+    fun restartIfOn() {
+        if (!enabled) return
+        WakeWordService.stop(ctx)
+        WakeWordService.start(ctx)
+    }
+
     Text("Wake word", style = MaterialTheme.typography.titleMedium)
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
         Column(Modifier.padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 "Say the phrase and Alfred beeps and shows a Tap to talk notification (it also tries to open " +
                     "itself, which Android only allows sometimes). While Alfred is open the wake word waits and " +
-                    "you use the Mic button. Stop it any time from the notification.",
+                    "you use the Mic button. It pauses by itself when battery saver is on or the battery is under " +
+                    "15%. Stop it any time from the notification.",
                 style = MaterialTheme.typography.bodySmall,
             )
             when {
@@ -109,20 +145,114 @@ fun WakeWordPanel(vm: VoiceLabViewModel) {
                                     savedPhrase = cleaned
                                     phrase = cleaned
                                     message = null
-                                    if (enabled) {
-                                        WakeWordService.stop(ctx)
-                                        WakeWordService.start(ctx)
-                                    }
+                                    restartIfOn()
                                 } else {
                                     message = "Use one to four words made of letters only."
                                 }
                             },
                         ) { Text("Save phrase") }
                     }
+
+                    Text(
+                        "Sensitivity: ${(sensitivity * 100).toInt()}%  (higher hears you more easily but may " +
+                            "trigger by mistake)",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Slider(
+                        value = sensitivity,
+                        onValueChange = {
+                            sensitivity = it
+                            tuning.sensitivity = it
+                        },
+                        onValueChangeFinished = { restartIfOn() },
+                    )
+
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Switch(checked = enabled, onCheckedChange = { if (it) turnOn() else turnOff() })
                         Text(if (enabled) "Listening in the background" else "Off")
                     }
+
+                    // Live status: shows whether the background listener is really running and what it hears.
+                    Text(
+                        if (live.running) "Background listener: ${live.state}" else "Background listener: not running",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (enabled && !live.running) {
+                        Text(
+                            "The switch is on but the listener is not running. Android may have stopped it. " +
+                                "Switch it off and on again, and use Keep running in the background below.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (live.running) {
+                        Text(
+                            "Processor use: about %.1f%% of one core. Heard the phrase %d time(s)%s.".format(
+                                live.cpuPercent,
+                                live.heardCount,
+                                if (live.lastHeardAt > 0) {
+                                    ", last at " + DateFormat.getTimeInstance().format(Date(live.lastHeardAt))
+                                } else {
+                                    ""
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    live.problem?.let {
+                        Text("Problem: $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!notificationsOn) {
+                        Text(
+                            "Notifications are turned off for Alfred, so you will not see Tap to talk.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                            .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName),
+                                    )
+                                }
+                            },
+                        ) { Text("Open notification settings") }
+                    }
+                    TextButton(
+                        onClick = {
+                            runCatching { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                        },
+                    ) { Text("Keep running in the background") }
+
+                    // A test inside Alfred: checks that the phrase is heard, separately from the background listener.
+                    Button(
+                        enabled = !testing,
+                        onClick = {
+                            if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                message = "Switch the wake word on once to allow the microphone, then test."
+                            } else {
+                                message = null
+                                testing = true
+                                testHeard = 0
+                                testResult = null
+                                scope.launch {
+                                    testResult = try {
+                                        WakeTest(ctx).run(20, { testLevel = it }, { testHeard = it })
+                                    } catch (e: Exception) {
+                                        "The test failed: ${e.message ?: e.javaClass.simpleName}"
+                                    }
+                                    testing = false
+                                    testLevel = 0f
+                                }
+                            }
+                        },
+                    ) { Text(if (testing) "Listening for 20 seconds. Say the phrase" else "Test the wake word now") }
+                    if (testing) {
+                        LinearProgressIndicator(progress = { (testLevel * 4f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                        Text("Heard the phrase: $testHeard", style = MaterialTheme.typography.bodySmall)
+                    }
+                    testResult?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
