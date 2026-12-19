@@ -51,29 +51,6 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Settings and readiness checks for talking to Alfred without opening the app. */
-object HandsFree {
-    private const val PREFS = "alfred_wake"
-
-    fun isEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("hands_free", true)
-
-    fun setEnabled(context: Context, on: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("hands_free", on).apply()
-    }
-
-    /** What is missing for hands-free to work, or null if everything it needs is there. */
-    fun missing(context: Context): String? {
-        val models = ModelManager(context)
-        if (!models.isInstalled(VoiceModels.VAD)) return "download Voice detection in Voice Lab (step 1)"
-        if (!models.isInstalled(VoiceModels.ASR)) return "download Speech recognition in Voice Lab (step 1)"
-        if (SessionStore(context).load() == null) return "sign in to Alfred"
-        return null
-    }
-
-    fun ready(context: Context): Boolean = isEnabled(context) && missing(context) == null
-}
-
 /** The listening models, kept loaded for a while after use because loading the recogniser takes seconds. */
 private object HandsFreeEngines {
     private const val IDLE_UNLOAD_MS = 600_000L
@@ -117,13 +94,34 @@ private object HandsFreeEngines {
  *
  * Android does not let a background service open other apps, so alarms, timers, calls and the like cannot be
  * done here. Each becomes a notification you tap to confirm.
+ *
+ * The companion object holds the settings and readiness checks.
  */
 class HandsFree(private val context: Context) {
     companion object {
+        private const val PREFS = "alfred_wake"
         private const val TAG = "HandsFree"
         private const val MAX_TURNS = 4
         private const val CHANNEL_HEARD = "wake_heard"
         private const val RECENT_CONVERSATION_MS = 10 * 60_000L
+
+        fun isEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("hands_free", true)
+
+        fun setEnabled(context: Context, on: Boolean) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("hands_free", on).apply()
+        }
+
+        /** What is missing for hands-free to work, or null if everything it needs is there. */
+        fun missing(context: Context): String? {
+            val models = ModelManager(context)
+            if (!models.isInstalled(VoiceModels.VAD)) return "download Voice detection in Voice Lab (step 1)"
+            if (!models.isInstalled(VoiceModels.ASR)) return "download Speech recognition in Voice Lab (step 1)"
+            if (SessionStore(context).load() == null) return "sign in to Alfred"
+            return null
+        }
+
+        fun ready(context: Context): Boolean = isEnabled(context) && missing(context) == null
     }
 
     private val main = Handler(Looper.getMainLooper())
