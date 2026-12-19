@@ -29,9 +29,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 
 /**
- * Chat voice choice with timing of the last reply, wake word controls, Alfred's voice speed setting, and
- * one-part-at-a-time checks. If Alfred closes during a check, the crash box on the next launch names the
- * part that was running.
+ * Chat voice choice with timing of the last reply, wake word and hands-free controls, Alfred's voice speed
+ * setting, and one-part-at-a-time checks. If Alfred closes during a check, the crash box on the next launch
+ * names the part that was running.
  */
 @Composable
 fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
@@ -58,7 +58,7 @@ fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
             Text(
                 "Replies are spoken while they are still being written. The phone's voice starts almost at once. " +
                     "Alfred's voice (the one chosen below) sounds better but needs a second or two for each piece " +
-                    "on many phones, so there can be short pauses.",
+                    "on many phones, so there can be short pauses. This voice is also used for hands-free answers.",
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -88,6 +88,7 @@ fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
     }
 
     WakeWordPanel(vm)
+    HandsFreePanel()
 
     Text("Crash check and voice speed", style = MaterialTheme.typography.titleMedium)
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {

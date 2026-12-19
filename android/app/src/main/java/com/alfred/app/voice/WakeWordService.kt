@@ -25,8 +25,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.alfred.app.CrashReporter
 import com.alfred.app.MainActivity
-import kotlin.math.abs
-import kotlin.math.max
 
 /**
  * Listens for the wake phrase in the background. It holds the microphone only while Alfred is closed and
@@ -37,9 +35,10 @@ import kotlin.math.max
  * processor wakes about twice a second, not ten times. Listening stops by itself while battery saver is on
  * or the battery is under 15% and not charging. [WakeStatus] shows the measured processor use.
  *
- * On hearing the phrase it plays a short beep, posts a "Tap to talk" notification and tries to open Alfred.
- * Android 10 and newer usually refuse to let a background service open a window, so the notification is the
- * dependable route.
+ * On hearing the phrase it plays a short beep and then either talks with the user without opening Alfred
+ * ([HandsFree], when it is switched on and ready) or posts a "Tap to talk" notification and tries to open
+ * Alfred. Android 10 and newer usually refuse to let a background service open a window, so the notification
+ * is the dependable route in that case.
  */
 class WakeWordService : Service() {
     companion object {
@@ -73,6 +72,7 @@ class WakeWordService : Service() {
     private lateinit var settings: WakeSettings
     private lateinit var tuning: WakeTuning
     private lateinit var notes: NotificationManager
+    private val handsFree by lazy { HandsFree(applicationContext) }
 
     @Volatile private var alive = false
     @Volatile private var paused = false
@@ -331,6 +331,22 @@ class WakeWordService : Service() {
         WakeStatus.lastHeardAt = System.currentTimeMillis()
         cooldownUntil = SystemClock.elapsedRealtime() + 4_000
         runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80).startTone(ToneGenerator.TONE_PROP_ACK, 200) }
+
+        // Talk without opening Alfred when that is switched on and everything it needs is there.
+        if (HandsFree.ready(this)) {
+            try {
+                handsFree.converse { alive && !appVisible && !paused }
+            } catch (e: InterruptedException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "Hands-free conversation failed", e)
+                WakeStatus.problem = "Hands-free stopped: ${e.message ?: e.javaClass.simpleName}"
+                postProblem("Hands-free stopped: ${e.message ?: e.javaClass.simpleName}")
+            }
+            cooldownUntil = SystemClock.elapsedRealtime() + 2_000
+            return
+        }
+
         val open = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(MainActivity.EXTRA_WAKE, true)
