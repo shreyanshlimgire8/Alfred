@@ -69,7 +69,14 @@ object CrashReporter {
         } else {
             null
         }
-        if (crash == null && step == null && exits?.hasFault != true) return null
+        // Android 11 and newer say how the last run ended, so a leftover step note alone is not a crash: it is
+        // also left behind when the app is swiped away while it is speaking. Older Android has no such record.
+        val knownCrash = crash != null || exits?.hasFault == true
+        val unknownEnd = Build.VERSION.SDK_INT < Build.VERSION_CODES.R && step != null
+        if (!knownCrash && !unknownEnd) {
+            File(dir, CRUMB_FILE).delete()
+            return null
+        }
         return buildString {
             appendLine("Alfred ${BuildConfigLike.VERSION} on ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
             if (step != null) appendLine("Last risky step: $step")

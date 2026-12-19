@@ -183,10 +183,17 @@ class KokoroSynthesizer(private val dir: File, private val threads: Int = 2) : S
     override fun release() = tts.release()
 }
 
-/** Reads 16 kHz mono microphone audio in small chunks until the callback returns false. */
+/**
+ * Reads 16 kHz mono microphone audio in small chunks until the callback returns false. With [autoGain] (the
+ * default) quiet voices are lifted to the level the models expect, see [MicGain].
+ */
 class MicCapture {
     @SuppressLint("MissingPermission")
-    suspend fun capture(chunkSamples: Int = 512, onChunk: (FloatArray) -> Boolean) = withContext(Dispatchers.IO) {
+    suspend fun capture(
+        chunkSamples: Int = 512,
+        autoGain: Boolean = true,
+        onChunk: (FloatArray) -> Boolean,
+    ) = withContext(Dispatchers.IO) {
         val minBuffer = AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT,
         )
@@ -201,6 +208,8 @@ class MicCapture {
             record.release()
             throw IllegalStateException("The microphone could not be opened. Is another app using it?")
         }
+        val gain = if (autoGain) MicGain() else null
+        val seconds = chunkSamples.toFloat() / SAMPLE_RATE
         try {
             record.startRecording()
             val buffer = FloatArray(chunkSamples)
@@ -211,6 +220,7 @@ class MicCapture {
                     if (n < 0) throw IllegalStateException("Microphone read failed ($n).")
                     filled += n
                 }
+                gain?.process(buffer, seconds)
                 if (!onChunk(buffer.copyOf())) break
             }
         } finally {
