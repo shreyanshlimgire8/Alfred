@@ -1,7 +1,6 @@
 package com.alfred.app.voice
 
 import android.content.Context
-import android.os.SystemClock
 import android.util.Log
 import com.alfred.app.CrashReporter
 import java.util.concurrent.Executors
@@ -61,10 +60,14 @@ class AlfredSpeaker private constructor(private val app: Context) {
         val texts = LinkedBlockingQueue<String>()
         val audio = LinkedBlockingQueue<FloatArray>()
         @Volatile var madeAudio = false
+        @Volatile var finished = false
     }
 
     /** True when the Kokoro voice is downloaded, so chat can use it instead of the phone's own voice. */
     fun isAvailable(): Boolean = models.isInstalled(VoiceModels.TTS)
+
+    /** True while the current utterance has not finished playing (or been stopped). */
+    fun isBusy(): Boolean = current?.let { !it.finished } ?: false
 
     /** Loads the voice in the background so the first reply does not wait for it. */
     fun warmUp() {
@@ -214,6 +217,7 @@ class AlfredSpeaker private constructor(private val app: Context) {
         } finally {
             pcm?.release()
             if (player === pcm) player = null
+            u.finished = true
         }
     }
 }

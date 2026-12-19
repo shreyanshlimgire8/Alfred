@@ -21,7 +21,7 @@ import java.util.Locale
  * being written: [beginSpeech], [speakMore] for each arriving piece of text, [endSpeech].
  *
  * The voice is the phone's own (starts at once) or, if chosen in Voice Lab and downloaded, Alfred's Kokoro
- * voice. Main thread only.
+ * voice. Main thread only (except [isSpeaking]).
  */
 class Voice(
     private val context: Context,
@@ -39,7 +39,7 @@ class Voice(
 
     private var cutter: SpeechStreamCutter? = null
     private var fed = false
-    private var useAlfred = false
+    @Volatile private var useAlfred = false
     private var phoneStarted = false
     private var utteranceCounter = 0
     private val phoneQueue = ArrayDeque<String>()
@@ -149,6 +149,14 @@ class Voice(
         beginSpeech()
         endSpeech(text)
     }
+
+    /** True while anything is being said or waiting to be said. Safe to call from any thread. */
+    fun isSpeaking(): Boolean =
+        if (useAlfred) {
+            speaker.isBusy()
+        } else {
+            phoneQueue.isNotEmpty() || runCatching { tts?.isSpeaking == true }.getOrDefault(false)
+        }
 
     fun stopSpeaking() {
         speaker.stop()
