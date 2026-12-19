@@ -31,14 +31,17 @@ import com.alfred.app.MainActivity
  * not paused; while Alfred is open the Mic button is used instead. A foreground service with a visible
  * notification (Pause and Stop buttons), as Android requires for background microphone use.
  *
+ * What the microphone hears is brought to the level the models expect before the wake word model sees it
+ * ([MicGain]); quiet speech is otherwise missed. The last two seconds are kept, so on a wake the words said
+ * just before and after the phrase are not lost.
+ *
  * Battery: the keyword model is tiny and runs on one thread. Audio is read in 0.4 second blocks so the
  * processor wakes about twice a second, not ten times. Listening stops by itself while battery saver is on
  * or the battery is under 15% and not charging. [WakeStatus] shows the measured processor use.
  *
  * On hearing the phrase it plays a short beep and then either talks with the user without opening Alfred
  * ([HandsFree], when it is switched on and ready) or posts a "Tap to talk" notification and tries to open
- * Alfred. Android 10 and newer usually refuse to let a background service open a window, so the notification
- * is the dependable route in that case.
+ * Alfred.
  */
 class WakeWordService : Service() {
     companion object {
@@ -52,6 +55,7 @@ class WakeWordService : Service() {
         private const val ID_HEARD = 42
         private const val TAG = "WakeWordService"
         private const val LOW_BATTERY_PERCENT = 15
+        private const val PREROLL_BLOCKS = 5 // 2 seconds of 0.4 second blocks
 
         /** Set by the main screen: true while Alfred is visible. */
         @Volatile var appVisible = false
@@ -79,6 +83,9 @@ class WakeWordService : Service() {
     @Volatile private var cooldownUntil = 0L
     private var worker: Thread? = null
     @Volatile private var shownStatus = ""
+
+    /** The audio heard just before the wake phrase was confirmed (at the right volume). */
+    @Volatile private var lastPreroll: List<FloatArray> = emptyList()
 
     private var guardCheckedAt = 0L
     private var guardReason: String? = null
@@ -288,7 +295,10 @@ class WakeWordService : Service() {
             WakeStatus.problem = null
             cpuLastAt = 0L
             // 0.4 second blocks: the processor wakes about twice a second instead of ten times.
-            val buffer = FloatArray(SAMPLE_RATE * 2 / 5)
+            val blockSeconds = 0.4f
+            val buffer = FloatArray((SAMPLE_RATE * blockSeconds).toInt())
+            val gain = MicGain()
+            val recent = ArrayDeque<FloatArray>()
             while (alive && shouldListen()) {
                 var filled = 0
                 while (filled < buffer.size && alive) {
@@ -296,7 +306,13 @@ class WakeWordService : Service() {
                     if (n < 0) return false
                     filled += n
                 }
-                if (engine.accept(buffer)) return true
+                gain.process(buffer, blockSeconds)
+                recent.addLast(buffer.copyOf())
+                if (recent.size > PREROLL_BLOCKS) recent.removeFirst()
+                if (engine.accept(buffer)) {
+                    lastPreroll = recent.toList()
+                    return true
+                }
                 trackCpu()
                 refreshStatus()
             }
@@ -333,18 +349,22 @@ class WakeWordService : Service() {
         runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80).startTone(ToneGenerator.TONE_PROP_ACK, 200) }
 
         // Talk without opening Alfred when that is switched on and everything it needs is there.
-        if (HandsFree.ready(this)) {
-            try {
-                handsFree.converse { alive && !appVisible && !paused }
-            } catch (e: InterruptedException) {
-                throw e
-            } catch (e: Throwable) {
-                Log.w(TAG, "Hands-free conversation failed", e)
-                WakeStatus.problem = "Hands-free stopped: ${e.message ?: e.javaClass.simpleName}"
-                postProblem("Hands-free stopped: ${e.message ?: e.javaClass.simpleName}")
+        if (HandsFree.isEnabled(this)) {
+            val missing = HandsFree.missing(this)
+            if (missing == null) {
+                try {
+                    handsFree.converse({ alive && !appVisible && !paused }, lastPreroll)
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Hands-free conversation failed", e)
+                    WakeStatus.problem = "Hands-free stopped: ${e.message ?: e.javaClass.simpleName}"
+                    postProblem("Hands-free stopped: ${e.message ?: e.javaClass.simpleName}")
+                }
+                cooldownUntil = SystemClock.elapsedRealtime() + 2_000
+                return
             }
-            cooldownUntil = SystemClock.elapsedRealtime() + 2_000
-            return
+            WakeStatus.problem = "Hands-free is on but not ready: $missing. Showing Tap to talk instead."
         }
 
         val open = Intent(this, MainActivity::class.java).apply {

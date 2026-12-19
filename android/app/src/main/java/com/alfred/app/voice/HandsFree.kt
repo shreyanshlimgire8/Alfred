@@ -3,9 +3,12 @@ package com.alfred.app.voice
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,7 +20,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +45,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -84,16 +90,17 @@ private object HandsFreeEngines {
 }
 
 /**
- * A conversation without opening Alfred: after the wake word, listens for the request with the on-device
+ * A conversation without opening Alfred. After the wake word it listens for the request with the on-device
  * recogniser, sends it to the same chat backend the app uses, and speaks the answer while it is still being
  * written. After an answer it listens once more for a follow-up, up to [MAX_TURNS] turns, then goes back to
  * waiting for the wake word.
  *
- * The microphone is opened at once and the models load while you are already talking; what you said while
- * they loaded is kept and caught up on.
- *
- * Android does not let a background service open other apps, so alarms, timers, calls and the like cannot be
- * done here. Each becomes a notification you tap to confirm.
+ * - What was said just before and after the wake word is kept (see `preroll`), so "Hey Alfred, what time is
+ *   it" in one breath works; if only the wake phrase was said, it waits for the request.
+ * - A panel at the top of the screen shows the words as they are heard and then the reply ([AlfredIsland]).
+ * - With the "Display over other apps" permission, requests that open other apps (alarms, timers, calls) are
+ *   done straight away, because Android allows an app with a visible window to start them. Without it each
+ *   becomes a notification to tap.
  *
  * The companion object holds the settings and readiness checks.
  */
@@ -127,6 +134,7 @@ class HandsFree(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences("alfred_handsfree", Context.MODE_PRIVATE)
     private val notes = context.getSystemService(NotificationManager::class.java)
+    private val island = AlfredIsland(context)
 
     @Volatile private var voice: Voice? = null
 
@@ -154,20 +162,38 @@ class HandsFree(private val context: Context) {
         prefs.edit().putString("conversation", id).putLong("conversation_at", System.currentTimeMillis()).apply()
     }
 
-    /** Runs the whole exchange. Blocks the calling (background) thread until it is over. */
-    fun converse(stillWanted: () -> Boolean) {
+    /**
+     * Runs the whole exchange. Blocks the calling (background) thread until it is over. [preroll] is the audio
+     * heard just before the wake word was confirmed, already at the right volume.
+     */
+    fun converse(stillWanted: () -> Boolean, preroll: List<FloatArray> = emptyList()) {
         val store = SessionStore(context)
         val backend = BackendRepository(AuthRepository(store), store)
+        val phrase = WakeSettings(context).phrase
         var conversationId = recentConversation()
         var turns = 0
+        island.show("LISTENING")
         try {
             while (turns < MAX_TURNS && stillWanted()) {
                 WakeStatus.state = "Listening to you"
-                val text = listenForCommand(if (turns == 0) 8_000 else 5_000, stillWanted)
-                if (text == null) {
+                island.heading("LISTENING")
+                island.body("")
+                var text: String? = if (turns == 0) {
+                    listenForCommand(8_000, stillWanted, preroll, phrase)
+                } else {
+                    listenForCommand(5_000, stillWanted, emptyList(), null)
+                }
+                if (turns == 0 && text != null && text.isBlank()) {
+                    // Only the wake phrase was said: wait for the request itself.
+                    island.body("At your service.")
+                    text = listenForCommand(8_000, stillWanted, emptyList(), null)
+                }
+                if (text.isNullOrBlank()) {
                     if (turns == 0) say("I didn't catch that.", stillWanted)
                     break
                 }
+                island.heading("YOU")
+                island.body(text)
                 WakeStatus.state = "Alfred is answering"
                 val result = reply(backend, text, conversationId, stillWanted)
                 result.conversationId?.let {
@@ -179,16 +205,24 @@ class HandsFree(private val context: Context) {
             }
         } finally {
             withVoice { it.stopSpeaking() }
+            island.hide(1500)
             HandsFreeEngines.idle()
             CrashReporter.clearBreadcrumb(context)
         }
     }
 
     /**
-     * Listens until you stop talking and returns what you said, or null if nothing clear was said within
-     * [noSpeechMs]. The microphone starts first; the models load in parallel and catch up on what was recorded.
+     * Listens until you stop talking and returns what you said. Returns null if nothing clear was said within
+     * [noSpeechMs]. With [stripPhrase] the wake phrase is removed from the start, which can leave an empty
+     * string (only the phrase was said). The microphone starts first; the models load in parallel and catch up
+     * on what was recorded, after the [preroll] audio.
      */
-    private fun listenForCommand(noSpeechMs: Int, stillWanted: () -> Boolean): String? = runBlocking {
+    private fun listenForCommand(
+        noSpeechMs: Int,
+        stillWanted: () -> Boolean,
+        preroll: List<FloatArray>,
+        stripPhrase: String?,
+    ): String? = runBlocking {
         val chunks = Channel<FloatArray>(Channel.UNLIMITED)
         val stop = AtomicBoolean(false)
         val mic = launch(Dispatchers.IO) {
@@ -213,21 +247,50 @@ class HandsFree(private val context: Context) {
             detector.reset()
             val turn = TurnDetector(noSpeechTimeoutMs = noSpeechMs)
             var heard = false
+            var count = 0
+
+            /** Feeds one chunk; true when the turn is over. */
+            fun step(chunk: FloatArray): Boolean {
+                detector.accept(chunk)
+                session.accept(chunk)
+                count++
+                if (count % 4 == 0) {
+                    island.level(minOf(1f, MicGain.rms(chunk) * 10f))
+                    val said = session.text().trim()
+                    val shown = if (stripPhrase != null) WakeStrip.strip(said, stripPhrase) else said
+                    island.body(shown.ifBlank { "..." })
+                }
+                val event = turn.onChunk(detector.isSpeech, chunk.size * 1000 / SAMPLE_RATE)
+                if (event == TurnDetector.Event.SPEECH_STARTED) heard = true
+                return event == TurnDetector.Event.SPEECH_ENDED ||
+                    event == TurnDetector.Event.MAX_LENGTH ||
+                    event == TurnDetector.Event.NO_SPEECH_TIMEOUT
+            }
+
             try {
-                for (chunk in chunks) {
-                    if (!stillWanted()) break
-                    detector.accept(chunk)
-                    session.accept(chunk)
-                    val event = turn.onChunk(detector.isSpeech, chunk.size * 1000 / SAMPLE_RATE)
-                    if (event == TurnDetector.Event.SPEECH_STARTED) heard = true
-                    if (event == TurnDetector.Event.SPEECH_ENDED ||
-                        event == TurnDetector.Event.MAX_LENGTH ||
-                        event == TurnDetector.Event.NO_SPEECH_TIMEOUT
-                    ) {
+                var finished = false
+                for (chunk in preroll) {
+                    if (step(chunk)) {
+                        finished = true
                         break
                     }
                 }
-                if (heard) session.finish().trim().ifBlank { null } else null
+                if (!finished) {
+                    for (chunk in chunks) {
+                        if (!stillWanted()) break
+                        if (step(chunk)) break
+                    }
+                }
+                if (!heard) {
+                    null
+                } else {
+                    val raw = session.finish().trim()
+                    when {
+                        raw.isBlank() -> null
+                        stripPhrase != null -> WakeStrip.strip(raw, stripPhrase)
+                        else -> raw
+                    }
+                }
             } finally {
                 stop.set(true)
                 session.close()
@@ -246,6 +309,8 @@ class HandsFree(private val context: Context) {
         var newConversation = conversationId
         var full = ""
         var problem: String? = null
+        val shown = StringBuilder()
+        island.heading("ALFRED")
         withVoice { it.beginSpeech() }
         try {
             runBlocking {
@@ -254,7 +319,11 @@ class HandsFree(private val context: Context) {
                 backend.chatStream(conversationId, text, now, zone.id).collect { ev ->
                     when (ev) {
                         is ChatEvent.Meta -> newConversation = ev.conversationId
-                        is ChatEvent.Delta -> withVoice { it.speakMore(ev.text) }
+                        is ChatEvent.Delta -> {
+                            shown.append(ev.text)
+                            island.body(shown.toString().trim())
+                            withVoice { it.speakMore(ev.text) }
+                        }
                         is ChatEvent.Action -> actions.add(ev.item)
                         is ChatEvent.Done -> full = ev.message.content
                         is ChatEvent.Failure -> throw ApiException(500, ev.detail)
@@ -276,18 +345,42 @@ class HandsFree(private val context: Context) {
         }
         if (problem != null) {
             withVoice { it.stopSpeaking() }
+            island.body(problem)
             say(problem, stillWanted)
             return Reply(false, newConversation)
         }
+        if (full.isNotBlank()) island.body(full.trim())
         withVoice { it.endSpeech(full) }
         waitUntilSilent(stillWanted)
-        if (actions.isNotEmpty()) {
-            val prepared = runBlocking { prepareActions(actions) }
-            if (prepared > 0) {
-                say("I have left that on your screen. Tap the notification to confirm.", stillWanted)
-            }
-        }
+        if (actions.isNotEmpty()) handleActions(backend, actions, stillWanted)
         return Reply(true, newConversation)
+    }
+
+    /**
+     * Does what Alfred decided. With the overlay permission (and so a visible window) Android lets the app start
+     * other apps from the background, so it is done now; otherwise each action is left as a notification to tap.
+     */
+    private fun handleActions(backend: BackendRepository, items: List<ActionItem>, stillWanted: () -> Boolean) {
+        if (island.canShow()) {
+            val problems = ArrayList<String>()
+            runBlocking {
+                for (item in items) {
+                    val problem = ActionExecutor.run(context, item.name, item.args)
+                    runCatching { backend.decide(item.id, if (problem == null) "done" else "failed") }
+                    if (problem != null) problems.add(problem)
+                }
+            }
+            if (problems.isEmpty()) {
+                island.heading("DONE")
+                island.body(items.joinToString("\n") { it.summary })
+            } else {
+                island.body(problems.first())
+                say(problems.first(), stillWanted)
+            }
+            return
+        }
+        val prepared = runBlocking { prepareActions(items) }
+        if (prepared > 0) say("I have left that on your screen. Tap the notification to confirm.", stillWanted)
     }
 
     /** Posts one "tap to do it" notification per action. Returns how many were posted. */
@@ -337,20 +430,27 @@ class HandsFree(private val context: Context) {
     }
 }
 
-/** The hands-free switch and what it needs, shown in Voice Lab. */
+/** The hands-free switch, and the permission that lets it show text and run actions, shown in Voice Lab. */
 @Composable
 fun HandsFreePanel() {
     val ctx = LocalContext.current
     var on by remember { mutableStateOf(HandsFree.isEnabled(ctx)) }
-    val missing = remember(on) { HandsFree.missing(ctx) }
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000)
+            tick++
+        }
+    }
+    val missing = remember(on, tick) { HandsFree.missing(ctx) }
+    val overlay = remember(tick) { Settings.canDrawOverlays(ctx) }
     Text("Hands-free", style = MaterialTheme.typography.titleMedium)
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
         Column(Modifier.padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                "After the wake word, talk to Alfred without opening the app: say what you want, hear the answer, " +
-                    "then say a follow-up within a few seconds or stay quiet to end. Requests that open other apps " +
-                    "(alarms, timers, calls) become a notification you tap, because Android does not let a " +
-                    "background service open apps. Uses the on-device speech recognition from step 1.",
+                "After the wake word, talk to Alfred without opening the app: say what you want (you can say it " +
+                    "right after the wake word), hear the answer, then say a follow-up within a few seconds or stay " +
+                    "quiet to end. Uses the on-device speech recognition from step 1.",
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -369,6 +469,28 @@ fun HandsFreePanel() {
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
+            Text(
+                if (overlay) {
+                    "Display over other apps: allowed. You will see what Alfred hears at the top of the screen, and " +
+                        "alarms, timers and calls are done straight away."
+                } else {
+                    "Display over other apps: not allowed. Without it Alfred cannot show what he hears, and alarms, " +
+                        "timers and calls become a notification you tap (Android does not let a background service " +
+                        "open apps)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (!overlay) {
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName)),
+                            )
+                        }
+                    },
+                ) { Text("Allow display over other apps") }
             }
         }
     }
