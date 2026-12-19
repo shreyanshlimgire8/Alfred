@@ -127,21 +127,32 @@ object ActionExecutor {
             byName.getValue(chosen).first().filter { it.isDigit() || it == '+' } to null
         }
 
-    /** Returns null on success, or a short description of what went wrong. */
-    suspend fun run(context: Context, name: String, args: JsonObject): String? {
+    /**
+     * The intent that carries out [name], or null plus a short description of what is wrong. Used both to run
+     * an action at once and to prepare one that must wait for a tap (Android does not let a background
+     * service open other apps).
+     */
+    suspend fun intentFor(context: Context, name: String, args: JsonObject): Pair<Intent?, String?> {
         val intent: Intent = if (name == "call" || name == "send_sms") {
             val (number, problem) = resolveNumber(context, args)
-            if (number.isNullOrEmpty()) return problem ?: "I could not find a number."
+            if (number.isNullOrEmpty()) return null to (problem ?: "I could not find a number.")
             if (name == "call") {
                 Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null))
             } else {
-                val body = args.str("message") ?: return "There was no message to send."
+                val body = args.str("message") ?: return null to "There was no message to send."
                 Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)).putExtra("sms_body", body)
             }
         } else {
-            simpleIntent(name, args) ?: return "That request was not valid, so nothing was done."
+            simpleIntent(name, args) ?: return null to "That request was not valid, so nothing was done."
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return intent to null
+    }
+
+    /** Returns null on success, or a short description of what went wrong. */
+    suspend fun run(context: Context, name: String, args: JsonObject): String? {
+        val (intent, problem) = intentFor(context, name, args)
+        if (intent == null) return problem ?: "That request was not valid, so nothing was done."
         return try {
             context.startActivity(intent)
             null
