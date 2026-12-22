@@ -61,6 +61,26 @@ TOOL_DECLARATIONS = [
         ["destination"],
     ),
     _tool(
+        "open_app",
+        "Open any app installed on the user's phone by its name (for example Spotify, Camera, WhatsApp).",
+        {"app_name": {**_S, "description": "App name as the user said it"}},
+        ["app_name"],
+    ),
+    _tool(
+        "whatsapp_message",
+        "Send a WhatsApp message to a contact. The phone operates WhatsApp itself and sends it. Give "
+        "contact_name for someone saved in contacts, or phone_number if the user dictated one.",
+        {"contact_name": _S, "phone_number": _S, "message": _S},
+        ["message"],
+    ),
+    _tool(
+        "phone_task",
+        "Do a multi-step job by operating the phone screen like a person: tapping, typing and scrolling "
+        "in any app. Use it only when no other tool fits. Describe the whole goal in one sentence.",
+        {"goal": {**_S, "description": "What to get done, e.g. Turn on dark mode in settings"}},
+        ["goal"],
+    ),
+    _tool(
         "add_calendar_event",
         "Open the calendar with a new event filled in.",
         {
@@ -190,7 +210,27 @@ def _add_event(a: dict):
     return clean, f'Add "{title}" to your calendar at {start.replace("T", " ")}'
 
 
+def _open_app(a: dict):
+    name = _text(a, "app_name", 60, required=True)
+    return {"app_name": name}, f"Open {name}"
+
+
+def _whatsapp(a: dict):
+    clean, label = _target(a)
+    message = _text(a, "message", 1000, required=True)
+    clean["message"] = message
+    return clean, f'WhatsApp {label}: "{message}"'
+
+
+def _phone_task(a: dict):
+    goal = _text(a, "goal", 300, required=True)
+    return {"goal": goal}, f"Phone task: {goal}"
+
+
 _VALIDATORS = {
+    "open_app": _open_app,
+    "whatsapp_message": _whatsapp,
+    "phone_task": _phone_task,
     "set_alarm": _set_alarm,
     "set_timer": _set_timer,
     "call": _call,

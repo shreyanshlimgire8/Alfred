@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from .actions import TOOL_DECLARATIONS, validate_action
 from .ai import ChatMessage, ProviderError, Status, TextDelta, ToolCall, get_provider
 from .auth import AuthedUser, current_user
+from .assist import router as assist_router
 from .config import Settings, get_settings
 from .db import Store
 from .search import WEB_SEARCH_DECLARATION, run_web_search
@@ -21,6 +22,8 @@ from .search import WEB_SEARCH_DECLARATION, run_web_search
 log = logging.getLogger("alfred")
 
 app = FastAPI(title="Alfred API", version="0.6.0")
+
+app.include_router(assist_router)
 
 DEFAULT_BOT_NAME = "Alfred"
 ACTION_ONLY_REPLY = "On it."
@@ -33,7 +36,7 @@ _TZ_RE = re.compile(r"^[A-Za-z0-9_/+\-]{1,64}$")
 
 ACTIONS_PROMPT = (
     "You can act on the user's phone with the provided tools: alarms, timers, calls, texts, opening "
-    "links, navigation and calendar events. Actions run immediately, so be decisive: when a request is "
+    "links, navigation, calendar events, opening any app, WhatsApp messages and multi-step phone tasks. Actions run immediately, so be decisive: when a request is "
     "clear, call the tool right away and say in a few words what you are doing, in the present tense "
     "(for example 'Setting your alarm for 7.'). Do not ask for confirmation of clear requests; ask only "
     "when essential details are missing, such as the time for an alarm. Never claim an action has "
@@ -41,7 +44,8 @@ ACTIONS_PROMPT = (
     "Only use open_url or navigate when the user explicitly asks you to open a page or take them "
     "somewhere. Never use them as a substitute for answering a question: answer questions yourself.\n"
     "To call or text someone saved in the user's contacts, pass their name as contact_name and the "
-    "phone looks up the number. Never invent phone numbers."
+    "phone looks up the number. Never invent phone numbers. Use open_app to open an app, whatsapp_message "
+    "to send a WhatsApp message, and phone_task only for jobs no other tool can do."
 )
 
 SEARCH_PROMPT = (

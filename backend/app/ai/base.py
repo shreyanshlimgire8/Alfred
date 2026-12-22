@@ -37,6 +37,10 @@ ToolHandler = Callable[[str, dict], Awaitable[dict]]
 
 
 class AIProvider(Protocol):
+    async def generate(
+        self, parts: list[dict], system_prompt: str, json_mode: bool = False, max_tokens: int = 1024
+    ) -> str: ...
+
     def stream(
         self,
         messages: list[ChatMessage],

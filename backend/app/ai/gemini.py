@@ -11,6 +11,19 @@ from .base import ChatMessage, ProviderError, Status, TextDelta, ToolCall, ToolH
 # these are tried in order before giving up.
 FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"]
 
+# Alfred is for its owner's own use, so Google's adjustable filters are switched off. Google's own
+# non-adjustable protections (for example around child safety) still apply and cannot be changed.
+SAFETY_SETTINGS = [
+    {"category": c, "threshold": "BLOCK_NONE"}
+    for c in (
+        "HARM_CATEGORY_HARASSMENT",
+        "HARM_CATEGORY_HATE_SPEECH",
+        "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+        "HARM_CATEGORY_DANGEROUS_CONTENT",
+        "HARM_CATEGORY_CIVIC_INTEGRITY",
+    )
+]
+
 # Tools the backend runs itself. Everything else the model calls is an action for the phone.
 SERVER_TOOLS = {"web_search"}
 MAX_STEPS = 3
@@ -57,6 +70,7 @@ class GeminiProvider:
         payload: dict = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": contents,
+            "safetySettings": SAFETY_SETTINGS,
         }
         if tools:
             payload["tools"] = [{"functionDeclarations": tools}]
@@ -121,6 +135,56 @@ class GeminiProvider:
                 raise ProviderError("The AI provider returned no answer (it may have been blocked)")
             yield _End(parts, model)
             return
+        raise ProviderError(
+            last_error
+            or "No Gemini model was available for this API key. Set GEMINI_MODEL to a current model name."
+        )
+
+    async def generate(
+        self, parts: list[dict], system_prompt: str, json_mode: bool = False, max_tokens: int = 1024
+    ) -> str:
+        """One non-streamed request. parts may hold text and inline audio. Returns the text ("" if none)."""
+        config: dict = {"maxOutputTokens": max_tokens, "temperature": 0.2}
+        if json_mode:
+            config["responseMimeType"] = "application/json"
+        payload = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": parts}],
+            "safetySettings": SAFETY_SETTINGS,
+            "generationConfig": config,
+        }
+        last_error = ""
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(60, connect=10), transport=self.transport
+        ) as client:
+            for model in self._models():
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                try:
+                    r = await client.post(url, json=payload, headers={"x-goog-api-key": self.api_key})
+                except httpx.HTTPError:
+                    raise ProviderError("Could not reach the AI provider")
+                if r.status_code == 404:
+                    _blocked[model] = time.monotonic() + _BLOCK_NOT_FOUND
+                    continue
+                if r.status_code == 429:
+                    _blocked[model] = time.monotonic() + _BLOCK_RATE_LIMIT
+                    last_error = "The AI provider is rate-limiting requests. Try again shortly."
+                    continue
+                if r.status_code >= 400:
+                    detail = _google_message(r.content)
+                    raise ProviderError(
+                        f"AI provider error ({r.status_code}){': ' + detail if detail else ''}"
+                    )
+                try:
+                    obj = r.json()
+                except ValueError:
+                    raise ProviderError("The AI provider sent an unreadable answer")
+                texts = []
+                for cand in obj.get("candidates", []):
+                    for part in (cand.get("content") or {}).get("parts", []):
+                        if part.get("text") and not part.get("thought"):
+                            texts.append(part["text"])
+                return "".join(texts).strip()
         raise ProviderError(
             last_error
             or "No Gemini model was available for this API key. Set GEMINI_MODEL to a current model name."
