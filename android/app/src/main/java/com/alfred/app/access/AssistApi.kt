@@ -1,0 +1,70 @@
+package com.alfred.app.access
+
+import com.alfred.app.ApiException
+import com.alfred.app.AuthRepository
+import com.alfred.app.Http
+import com.alfred.app.Session
+import com.alfred.app.SessionStore
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/** The two server calls that make Alfred accurate and capable: speech to text, and the phone-control agent. */
+class AssistApi(private val store: SessionStore, private val auth: AuthRepository) {
+    private suspend fun validSession(): Session {
+        var s = store.load() ?: throw ApiException(401, "Signed out")
+        if (s.expiresAtEpochSec - 60 < System.currentTimeMillis() / 1000) {
+            s = auth.refresh(s)
+            store.save(s)
+        }
+        return s
+    }
+
+    private suspend fun post(path: String, body: String): String {
+        val server = store.loadServer() ?: throw ApiException(401, "No server configured")
+        val session = validSession()
+        val request = Request.Builder()
+            .url(server.backendUrl + path)
+            .header("Authorization", "Bearer ${session.accessToken}")
+            .post(body.toRequestBody(Http.jsonMedia))
+            .build()
+        val (code, text) = Http.execute(request)
+        if (code !in 200..299) {
+            val detail = runCatching { Http.json.parseToJsonElement(text).jsonObject["detail"]?.jsonPrimitive?.contentOrNull }
+                .getOrNull() ?: "Request failed"
+            throw ApiException(code, detail)
+        }
+        return text
+    }
+
+    /** Turns a recording (WAV, base64) into text with the server's speech recognition. Empty if nothing was said. */
+    suspend fun transcribe(wavBase64: String, hint: String): String {
+        val body = buildJsonObject {
+            put("audio_base64", wavBase64)
+            put("mime_type", "audio/wav")
+            put("hint", hint)
+        }.toString()
+        val text = post("/transcribe", body)
+        return Http.json.parseToJsonElement(text).jsonObject["text"]?.jsonPrimitive?.contentOrNull ?: ""
+    }
+
+    /** One turn of the phone-control agent: the screen goes up, the next action comes back as JSON. */
+    suspend fun agentStep(goal: String, screen: String, history: List<String>, apps: List<String>, step: Int): JsonObject {
+        val body = buildJsonObject {
+            put("goal", goal)
+            put("screen", screen)
+            putJsonArray("history") { history.forEach { add(it) } }
+            putJsonArray("apps") { apps.forEach { add(it) } }
+            put("step", step)
+        }.toString()
+        val text = post("/agent/step", body)
+        return Http.json.parseToJsonElement(text).jsonObject["action"]?.jsonObject ?: JsonObject(emptyMap())
+    }
+}

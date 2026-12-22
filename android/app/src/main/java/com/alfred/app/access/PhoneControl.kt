@@ -1,0 +1,85 @@
+package com.alfred.app.access
+
+import android.content.Context
+import android.view.accessibility.AccessibilityNodeInfo
+import com.alfred.app.ApiException
+import com.alfred.app.AuthRepository
+import com.alfred.app.SessionStore
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+/** Asks the backend what to do next on the screen. */
+class BackendPlanner(private val api: AssistApi, private val apps: List<String>) : Planner {
+    override suspend fun next(goal: String, screen: ScreenView, history: List<String>, step: Int): AgentAction =
+        try {
+            parseAction(api.agentStep(goal, screen.text, history, apps, step))
+        } catch (e: ApiException) {
+            AgentAction.Fail(if (e.code == 401) "Your sign-in has expired." else "I could not reach the server.")
+        }
+
+    companion object {
+        private fun JsonObject.str(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+
+        private fun JsonObject.int(key: String): Int? = this[key]?.jsonPrimitive?.intOrNull
+
+        /** The server already checked the action; anything unexpected still ends the job rather than guessing. */
+        fun parseAction(o: JsonObject): AgentAction = when (o.str("type")) {
+            "tap" -> AgentAction.Tap(o.int("id"), o.str("text"))
+            "type" -> AgentAction.Type(o.str("text") ?: "", o.int("id"))
+            "scroll" -> AgentAction.Scroll(o.str("direction") != "up")
+            "back" -> AgentAction.Back
+            "home" -> AgentAction.Home
+            "wait" -> AgentAction.Wait
+            "open_app" -> AgentAction.OpenApp(o.str("app_name") ?: "")
+            "done" -> AgentAction.Done(o.str("message") ?: "Done.")
+            else -> AgentAction.Fail(o.str("message") ?: "I could not work out the next step.")
+        }
+    }
+}
+
+/** Glue between Alfred's actions and the accessibility service. */
+object PhoneControl {
+    fun isOn(): Boolean = AlfredAccessibilityService.isRunning()
+
+    /** Does [goal] by operating the screen. [onStatus] gets a short note for each step. */
+    suspend fun runTask(context: Context, goal: String, onStatus: (String) -> Unit = {}): AgentResult {
+        val service = AlfredAccessibilityService.instance
+            ?: return AgentResult(false, "Phone control is off. Switch it on in Voice Lab, then ask me again.", 0)
+        val store = SessionStore(context)
+        val api = AssistApi(store, AuthRepository(store))
+        val launcher = AppLauncher(context, service)
+        val appNames = launcher.apps().map { it.label }.distinct().sorted().take(300)
+        val agent = PhoneAgent(
+            screen = AccessibilityScreen(service, launcher),
+            planner = BackendPlanner(api, appNames),
+            onStatus = onStatus,
+        )
+        return agent.run(goal)
+    }
+
+    /** Waits for WhatsApp's chat to open, then presses its send button. True if it was pressed. */
+    suspend fun pressWhatsAppSend(): Boolean {
+        val service = AlfredAccessibilityService.instance ?: return false
+        val screen = AccessibilityScreen(service, AppLauncher(service.applicationContext, service))
+        repeat(12) {
+            delay(700)
+            val root = service.rootInActiveWindow
+            if (root != null && root.packageName?.toString()?.startsWith("com.whatsapp") == true) {
+                val node = findSend(root)
+                if (node != null && screen.click(node) == null) return true
+            }
+        }
+        return false
+    }
+
+    private fun findSend(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/send").firstOrNull()?.let { return it }
+        return root.findAccessibilityNodeInfosByText("Send").firstOrNull { n ->
+            val label = (n.contentDescription ?: n.text)?.toString()?.trim().orEmpty()
+            label.equals("Send", ignoreCase = true) && !n.isEditable
+        }
+    }
+}
