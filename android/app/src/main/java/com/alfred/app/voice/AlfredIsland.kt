@@ -22,6 +22,7 @@ import android.widget.TextView
  * hands-free conversation runs: the microphone level and the words as they are heard, then the reply as it is
  * written. It needs the "Display over other apps" permission, which also lets Alfred start alarms, timers and
  * calls from the background while the panel is showing (Android allows that for an app with a visible window).
+ * Tapping the panel sends Alfred away ([dismissed]).
  *
  * All methods may be called from any thread.
  */
@@ -35,6 +36,14 @@ class AlfredIsland(private val context: Context) {
     private var body: TextView? = null
     private var levelBar: View? = null
     private var trackWidth = 0
+
+    /** True once the owner has tapped the panel to send Alfred away; the conversation ends when it sees this. */
+    @Volatile var dismissed = false
+        private set
+
+    fun resetDismissed() {
+        dismissed = false
+    }
 
     private fun dp(value: Int) = (value * density).toInt()
 
@@ -126,6 +135,11 @@ class AlfredIsland(private val context: Context) {
                 setStroke(dp(1), 0x66C8A45C)
             }
             elevation = dp(8).toFloat()
+            isClickable = true
+            setOnClickListener {
+                dismissed = true
+                hide(0)
+            }
             addView(heading)
             addView(text, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(track, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)))
@@ -136,7 +150,6 @@ class AlfredIsland(private val context: Context) {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {

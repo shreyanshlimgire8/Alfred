@@ -89,6 +89,8 @@ fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
 
     WakeWordPanel(vm)
     HandsFreePanel()
+    com.alfred.app.access.AccessibilityPanel()
+    PronunciationPanel()
 
     Text("Crash check and voice speed", style = MaterialTheme.typography.titleMedium)
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {

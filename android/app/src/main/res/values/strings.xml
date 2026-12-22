@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Alfred</string>
+    <string name="accessibility_description">Lets Alfred read the screen and tap, type and scroll for you when you ask him to do something on your phone. Nothing is done unless you ask.</string>
 </resources>

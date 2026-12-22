@@ -27,4 +27,9 @@ class VoiceSettingsRepository(context: Context) {
     var chatVoice: String
         get() = prefs.getString("chat_voice", null) ?: "phone"
         set(value) = prefs.edit().putString("chat_voice", value).apply()
+
+    /** The owner's own respellings for names the voice gets wrong, one "name = how it sounds" per line. */
+    var pronunciations: String
+        get() = prefs.getString("pronunciations", null) ?: ""
+        set(value) = prefs.edit().putString("pronunciations", value.take(4000)).apply()
 }
