@@ -10,6 +10,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.alfred.app.voice.AccurateListener
 import com.alfred.app.voice.AlfredSpeaker
 import com.alfred.app.voice.ReplyTiming
 import com.alfred.app.voice.SpeechStreamCutter
@@ -31,6 +32,7 @@ class Voice(
     private val onProblem: (String) -> Unit,
 ) {
     private var recognizer: SpeechRecognizer? = null
+    private val accurate = AccurateListener(context, onText, onListeningChanged, onProblem)
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val speaker = AlfredSpeaker.get(context)
@@ -83,6 +85,12 @@ class Voice(
 
     fun startListening() {
         stopSpeaking()
+        if (AccurateListener.available(context)) {
+            // The server's recogniser is far more accurate than the phone's own.
+            if (settings.chatVoice == "alfred") speaker.warmUp() else ensurePhoneVoice()
+            accurate.start()
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             onProblem("Speech recognition is not available on this phone.")
             return
@@ -106,6 +114,7 @@ class Voice(
     }
 
     fun stopListening() {
+        accurate.stop()
         recognizer?.stopListening()
     }
 
@@ -206,6 +215,7 @@ class Voice(
     }
 
     fun shutdown() {
+        accurate.release()
         recognizer?.destroy()
         recognizer = null
         speaker.release()
