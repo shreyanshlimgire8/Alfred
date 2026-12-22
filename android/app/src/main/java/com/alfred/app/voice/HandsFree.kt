@@ -41,14 +41,17 @@ import com.alfred.app.ChatEvent
 import com.alfred.app.CrashReporter
 import com.alfred.app.SessionStore
 import com.alfred.app.Voice
+import com.alfred.app.access.AssistApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -129,6 +132,17 @@ class HandsFree(private val context: Context) {
         }
 
         fun ready(context: Context): Boolean = isEnabled(context) && missing(context) == null
+
+        /**
+         * With this on, what you said is also sent to the server's speech recognition, which is far more
+         * accurate than the on-device one; the on-device text is used if that is unavailable or too slow.
+         */
+        fun isAccurate(context: Context): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("accurate_listening", true)
+
+        fun setAccurate(context: Context, on: Boolean) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("accurate_listening", on).apply()
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -166,9 +180,13 @@ class HandsFree(private val context: Context) {
      * Runs the whole exchange. Blocks the calling (background) thread until it is over. [preroll] is the audio
      * heard just before the wake word was confirmed, already at the right volume.
      */
-    fun converse(stillWanted: () -> Boolean, preroll: List<FloatArray> = emptyList()) {
+    fun converse(callerWanted: () -> Boolean, preroll: List<FloatArray> = emptyList()) {
+        island.resetDismissed()
+        // Tapping the panel at the top of the screen sends Alfred away.
+        val stillWanted: () -> Boolean = { callerWanted() && !island.dismissed }
         val store = SessionStore(context)
         val backend = BackendRepository(AuthRepository(store), store)
+        val assist = AssistApi(store, AuthRepository(store))
         val phrase = WakeSettings(context).phrase
         var conversationId = recentConversation()
         var turns = 0
@@ -179,14 +197,14 @@ class HandsFree(private val context: Context) {
                 island.heading("LISTENING")
                 island.body("")
                 var text: String? = if (turns == 0) {
-                    listenForCommand(8_000, stillWanted, preroll, phrase)
+                    listenForCommand(8_000, stillWanted, preroll, phrase, assist)
                 } else {
-                    listenForCommand(5_000, stillWanted, emptyList(), null)
+                    listenForCommand(5_000, stillWanted, emptyList(), null, assist)
                 }
                 if (turns == 0 && text != null && text.isBlank()) {
                     // Only the wake phrase was said: wait for the request itself.
                     island.body("At your service.")
-                    text = listenForCommand(8_000, stillWanted, emptyList(), null)
+                    text = listenForCommand(8_000, stillWanted, emptyList(), null, assist)
                 }
                 if (text.isNullOrBlank()) {
                     if (turns == 0) say("I didn't catch that.", stillWanted)
@@ -222,6 +240,7 @@ class HandsFree(private val context: Context) {
         stillWanted: () -> Boolean,
         preroll: List<FloatArray>,
         stripPhrase: String?,
+        api: AssistApi?,
     ): String? = runBlocking {
         val chunks = Channel<FloatArray>(Channel.UNLIMITED)
         val stop = AtomicBoolean(false)
@@ -248,9 +267,11 @@ class HandsFree(private val context: Context) {
             val turn = TurnDetector(noSpeechTimeoutMs = noSpeechMs)
             var heard = false
             var count = 0
+            val recorded = ArrayList<FloatArray>() // everything heard this turn, for the accurate recogniser
 
             /** Feeds one chunk; true when the turn is over. */
             fun step(chunk: FloatArray): Boolean {
+                recorded.add(chunk)
                 detector.accept(chunk)
                 session.accept(chunk)
                 count++
@@ -284,7 +305,8 @@ class HandsFree(private val context: Context) {
                 if (!heard) {
                     null
                 } else {
-                    val raw = session.finish().trim()
+                    val local = session.finish().trim()
+                    val raw = accurateText(api, recorded) ?: local
                     when {
                         raw.isBlank() -> null
                         stripPhrase != null -> WakeStrip.strip(raw, stripPhrase)
@@ -298,6 +320,26 @@ class HandsFree(private val context: Context) {
         } finally {
             stop.set(true)
             mic.cancelAndJoin()
+        }
+    }
+
+    /**
+     * What the server's speech recognition heard in [audio], or null if it is switched off, the request failed
+     * or nothing came back in time (the on-device text is used then).
+     */
+    private suspend fun accurateText(api: AssistApi?, audio: List<FloatArray>): String? {
+        if (api == null || audio.isEmpty() || !isAccurate(context)) return null
+        island.body("...")
+        return try {
+            withTimeout(9_000) {
+                val wav = WavEncoder.encode(audio, SAMPLE_RATE)
+                api.transcribe(WavEncoder.base64(wav), "Alfred, WhatsApp").trim().takeIf { it.isNotBlank() }
+            }
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) null else throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Accurate listening failed, using the on-device text", e)
+            null
         }
     }
 
@@ -462,6 +504,20 @@ fun HandsFreePanel() {
                     },
                 )
                 Text(if (on) "Answer out loud after the wake word" else "Off: the wake word only shows a Tap to talk notification")
+            }
+            var accurate by remember { mutableStateOf(HandsFree.isAccurate(ctx)) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Switch(
+                    checked = accurate,
+                    onCheckedChange = {
+                        accurate = it
+                        HandsFree.setAccurate(ctx, it)
+                    },
+                )
+                Text(
+                    if (accurate) "Accurate listening: what you say is also checked by the server (needs internet)"
+                    else "Accurate listening off: on-device recognition only",
+                )
             }
             if (on && missing != null) {
                 Text(

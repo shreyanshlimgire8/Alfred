@@ -10,6 +10,11 @@ import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.telephony.PhoneNumberUtils
+import android.telephony.TelephonyManager
+import com.alfred.app.access.AlfredAccessibilityService
+import com.alfred.app.access.AppLauncher
+import com.alfred.app.access.PhoneControl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -18,6 +23,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.Locale
 
 /**
  * Runs actions Alfred decided on. There is no approval step; arguments are still checked here even
@@ -33,7 +39,7 @@ object ActionExecutor {
     /** Android permissions that must be granted before this action can run. */
     fun requiredPermissions(name: String, args: JsonObject): List<String> {
         val perms = mutableListOf<String>()
-        if ((name == "call" || name == "send_sms") && args.str("phone_number") == null && args.str("contact_name") != null) {
+        if ((name == "call" || name == "send_sms" || name == "whatsapp_message") && args.str("phone_number") == null && args.str("contact_name") != null) {
             perms += Manifest.permission.READ_CONTACTS
         }
         if (name == "call") perms += Manifest.permission.CALL_PHONE
@@ -133,6 +139,12 @@ object ActionExecutor {
      * service open other apps).
      */
     suspend fun intentFor(context: Context, name: String, args: JsonObject): Pair<Intent?, String?> {
+        if (name == "open_app") {
+            val app = args.str("app_name") ?: return null to "No app was named."
+            return AppLauncher(context).launchIntent(app)
+        }
+        if (name == "whatsapp_message") return whatsAppIntent(context, args)
+        if (name == "phone_task") return null to "That job needs phone control, which only works while Alfred is open or hands-free is showing."
         val intent: Intent = if (name == "call" || name == "send_sms") {
             val (number, problem) = resolveNumber(context, args)
             if (number.isNullOrEmpty()) return null to (problem ?: "I could not find a number.")
@@ -151,6 +163,16 @@ object ActionExecutor {
 
     /** Returns null on success, or a short description of what went wrong. */
     suspend fun run(context: Context, name: String, args: JsonObject): String? {
+        when (name) {
+            "open_app" -> return AppLauncher(context, AlfredAccessibilityService.instance)
+                .open(args.str("app_name") ?: return "No app was named.")
+            "whatsapp_message" -> return sendWhatsApp(context, args)
+            "phone_task" -> {
+                val goal = args.str("goal") ?: return "There was no task to do."
+                val result = PhoneControl.runTask(context, goal)
+                return if (result.success) null else result.message
+            }
+        }
         val (intent, problem) = intentFor(context, name, args)
         if (intent == null) return problem ?: "That request was not valid, so nothing was done."
         return try {
@@ -161,5 +183,52 @@ object ActionExecutor {
         } catch (e: SecurityException) {
             "Android blocked that action. Check Alfred's permissions."
         }
+    }
+
+    // ---- WhatsApp ----
+
+    /** WhatsApp wants the number in full international form, without the plus sign. */
+    private fun whatsAppNumber(context: Context, number: String): String? {
+        val digits = number.filter { it.isDigit() || it == '+' }
+        if (digits.startsWith("+")) return digits.drop(1).takeIf { it.length in 7..15 }
+        if (digits.startsWith("00")) return digits.drop(2).takeIf { it.length in 7..15 }
+        val tm = context.getSystemService(TelephonyManager::class.java)
+        val iso = (
+            tm?.simCountryIso?.takeIf { it.isNotBlank() }
+                ?: tm?.networkCountryIso?.takeIf { it.isNotBlank() }
+                ?: Locale.getDefault().country
+            ).uppercase()
+        val full = PhoneNumberUtils.formatNumberToE164(digits, iso) ?: return null
+        return full.drop(1).takeIf { it.length in 7..15 }
+    }
+
+    private suspend fun whatsAppIntent(context: Context, args: JsonObject): Pair<Intent?, String?> {
+        val message = args.str("message") ?: return null to "There was no message to send."
+        val (number, problem) = resolveNumber(context, args)
+        if (number.isNullOrEmpty()) return null to (problem ?: "I could not find a number.")
+        val international = whatsAppNumber(context, number)
+            ?: return null to "That number has no country code, so WhatsApp cannot use it."
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$international?text=" + Uri.encode(message)))
+        if (context.packageManager.getLaunchIntentForPackage("com.whatsapp") != null) intent.setPackage("com.whatsapp")
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return intent to null
+    }
+
+    /** Opens the chat with the message typed in, then presses send if phone control is on. */
+    private suspend fun sendWhatsApp(context: Context, args: JsonObject): String? {
+        val (intent, problem) = whatsAppIntent(context, args)
+        if (intent == null) return problem ?: "That request was not valid, so nothing was done."
+        val service = AlfredAccessibilityService.instance
+        try {
+            (service ?: context).startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            return "WhatsApp is not installed on this phone."
+        } catch (e: SecurityException) {
+            return "Android blocked that action. Check Alfred's permissions."
+        }
+        if (service == null) {
+            return "I opened the chat with your message ready. Switch on phone control in Voice Lab and I can press send for you."
+        }
+        return if (PhoneControl.pressWhatsAppSend()) null else "I opened the chat but could not find the send button."
     }
 }

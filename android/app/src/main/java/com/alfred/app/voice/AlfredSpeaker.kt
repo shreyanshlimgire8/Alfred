@@ -144,6 +144,7 @@ class AlfredSpeaker private constructor(private val app: Context) {
         check(models.isInstalled(spec)) { "Alfred's voice is not downloaded." }
         CrashReporter.breadcrumb(app, "Chat voice: loading the voice model")
         val created = KokoroSynthesizer(models.dir(spec), threads)
+        SpeechFixes.loadWordList(java.io.File(models.dir(spec), "lexicon-gb-en.txt"))
         engine = created
         loadedThreads = threads
         voiceSpeed = VoiceSpeed() // measured speed belongs to the thread count it was measured with
@@ -158,6 +159,7 @@ class AlfredSpeaker private constructor(private val app: Context) {
             val tts = ensureEngine()
             val sid = settings.voiceSid
             val speakingSpeed = settings.speed
+            SpeechFixes.setCustom(settings.pronunciations)
             val pacer = SpeechPacer(voiceSpeed, FIRST_PIECE, MAX_PIECE)
             pacer.startPlaying() // audio goes to the player the moment it is made
             CrashReporter.breadcrumb(app, "Chat voice: speaking")
@@ -176,7 +178,10 @@ class AlfredSpeaker private constructor(private val app: Context) {
                             true
                         }
                     },
-                    make = { part, emit -> tts.synthesize(part, sid, speakingSpeed) { chunk -> emit(chunk) } },
+                    make = { part, emit ->
+                        // Every word must be spoken: respell what the voice would otherwise skip.
+                        tts.synthesize(SpeechFixes.fix(part), sid, speakingSpeed) { chunk -> emit(chunk) }
+                    },
                 )
             }
         } catch (e: Throwable) {
