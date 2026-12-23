@@ -7,9 +7,17 @@ import httpx
 
 from .base import ChatMessage, ProviderError, Status, TextDelta, ToolCall, ToolHandler
 
-# Google retires models regularly. If the configured model is not found (404) or is out of quota (429),
+# Google retires models regularly. If a model is missing (404), out of quota (429) or overloaded (5xx),
 # these are tried in order before giving up.
-FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"]
+FALLBACK_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.8-flash",
+]
+# Operating the phone takes more judgement than chatting, so these are tried first for it.
+SMART_MODELS = ["gemini-3.6-flash", "gemini-3.8-flash"]
 
 # Alfred is for its owner's own use, so Google's adjustable filters are switched off. Google's own
 # non-adjustable protections (for example around child safety) still apply and cannot be changed.
@@ -32,6 +40,8 @@ MAX_STEPS = 3
 _blocked: dict[str, float] = {}
 _BLOCK_NOT_FOUND = 3600.0
 _BLOCK_RATE_LIMIT = 60.0
+_BLOCK_BUSY = 30.0
+_BUSY = {408, 500, 502, 503, 504}
 
 
 def _google_message(body: bytes) -> str:
@@ -103,6 +113,10 @@ class GeminiProvider:
                                 f": {detail}" if detail else ". Try again shortly."
                             )
                             continue
+                        if r.status_code in _BUSY:
+                            _blocked[model] = time.monotonic() + _BLOCK_BUSY
+                            last_error = "The AI models are busy right now. Try again in a moment."
+                            continue
                         raise ProviderError(
                             f"AI provider error ({r.status_code}){': ' + detail if detail else ''}"
                         )
@@ -130,7 +144,10 @@ class GeminiProvider:
                                     yielded = True
                                     yield _Call(part)
             except httpx.HTTPError:
-                raise ProviderError("Could not reach the AI provider")
+                if yielded:  # part of the answer is already out, so it cannot be started again
+                    raise ProviderError("Connection to the AI provider was lost")
+                last_error = "Could not reach the AI provider"
+                continue
             if not yielded:
                 raise ProviderError("The AI provider returned no answer (it may have been blocked)")
             yield _End(parts, model)
@@ -141,9 +158,19 @@ class GeminiProvider:
         )
 
     async def generate(
-        self, parts: list[dict], system_prompt: str, json_mode: bool = False, max_tokens: int = 1024
+        self,
+        parts: list[dict],
+        system_prompt: str,
+        json_mode: bool = False,
+        max_tokens: int = 1024,
     ) -> str:
-        """One non-streamed request. parts may hold text and inline audio. Returns the text ("" if none)."""
+        """One non-streamed request. parts may hold text and inline audio. Returns the text ("" if none).
+
+        Operating the phone needs more judgement, so SMART_MODELS go first for it.
+        """
+        operating = json_mode and system_prompt.startswith("You operate an Android phone")  # AGENT_PROMPT
+        if operating:
+            max_tokens = max(max_tokens, 2000)  # thinking models spend part of this before answering
         config: dict = {"maxOutputTokens": max_tokens, "temperature": 0.2}
         if json_mode:
             config["responseMimeType"] = "application/json"
@@ -157,12 +184,22 @@ class GeminiProvider:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(60, connect=10), transport=self.transport
         ) as client:
-            for model in self._models():
+            models = self._models()
+            if operating:
+                now = time.monotonic()
+                first = [m for m in SMART_MODELS if _blocked.get(m, 0.0) <= now]
+                models = first + [m for m in models if m not in first]
+            for model in models:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 try:
                     r = await client.post(url, json=payload, headers={"x-goog-api-key": self.api_key})
                 except httpx.HTTPError:
-                    raise ProviderError("Could not reach the AI provider")
+                    last_error = "Could not reach the AI provider"
+                    continue
+                if r.status_code in _BUSY:
+                    _blocked[model] = time.monotonic() + _BLOCK_BUSY
+                    last_error = "The AI models are busy right now. Try again in a moment."
+                    continue
                 if r.status_code == 404:
                     _blocked[model] = time.monotonic() + _BLOCK_NOT_FOUND
                     continue
@@ -240,4 +277,6 @@ class GeminiProvider:
                     {"role": "model", "parts": end.parts},
                     {"role": "user", "parts": responses},
                 ]
-                models = [end.model]  # thought signatures only work with the model that made them
+                # Thought signatures only work with the model that made them; it is listed twice so
+                # that one "busy" answer does not lose the reply.
+                models = [end.model, end.model]
