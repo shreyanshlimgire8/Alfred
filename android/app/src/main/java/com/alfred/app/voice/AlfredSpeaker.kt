@@ -1,6 +1,7 @@
 package com.alfred.app.voice
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.alfred.app.CrashReporter
 import java.util.concurrent.Executors
@@ -18,9 +19,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * - speech is made on one thread and played on another, so the next piece is made while this one plays;
  * - the first piece is very short, so speech starts as early as possible;
  * - later pieces are sized to how fast this phone has been making speech ([SpeechPacer]);
+ * - playback waits for a head start of audio ([preBufferMs]) so it does not stop after every comma or full stop;
  * - the model stays loaded between replies and is freed after [IDLE_UNLOAD_MS] without speech.
- * Playback starts as soon as the first piece is made. If the voice is slower than real time there are short
- * pauses between pieces; Voice Lab offers the phone's own voice as the instant alternative.
  */
 class AlfredSpeaker private constructor(private val app: Context) {
     companion object {
@@ -35,6 +35,7 @@ class AlfredSpeaker private constructor(private val app: Context) {
         private const val FIRST_PIECE = 14
         private const val MAX_PIECE = 150
         private const val IDLE_UNLOAD_MS = 600_000L
+        private const val MAX_PREBUFFER_WAIT_MS = 3_500L
     }
 
     private val models by lazy { ModelManager(app) }
@@ -194,28 +195,71 @@ class AlfredSpeaker private constructor(private val app: Context) {
         }
     }
 
+    /**
+     * How much speech to have ready before playing starts. A voice that makes speech slower than it plays
+     * would otherwise stop after every sentence or comma while the next piece is made; a bigger head start
+     * makes those pauses rarer, at the cost of a slightly later start.
+     */
+    private fun preBufferMs(): Long {
+        val rtf = voiceSpeed.realTimeFactor
+        return when {
+            rtf <= 0f -> 1_500L // not measured yet on this phone
+            rtf < 0.6f -> 300L
+            else -> (800 + (rtf - 0.6f) * 2_500).toLong().coerceAtMost(3_500L)
+        }
+    }
+
     /** Runs on the player thread: plays what the maker queues, until the end or until replaced. */
     private fun play(u: Utterance) {
         var pcm: PcmPlayer? = null
         var frames = 0L
+        val pending = ArrayList<FloatArray>()
+        var pendingMs = 0L
+        var firstAt = 0L
+        var started = false
+
+        fun write(chunk: FloatArray) {
+            val p = pcm ?: PcmPlayer(KOKORO_RATE).also {
+                pcm = it
+                player = it
+            }
+            if (frames == 0L) ReplyTiming.sound()
+            p.write(chunk)
+            frames += chunk.size
+        }
+
+        fun startNow() {
+            started = true
+            pending.forEach { write(it) }
+            pending.clear()
+        }
+
         try {
             while (true) {
                 if (u.gen != generation.get()) {
                     pcm?.stopNow()
                     break
                 }
-                val chunk = u.audio.poll(50, TimeUnit.MILLISECONDS) ?: continue
+                val chunk = u.audio.poll(50, TimeUnit.MILLISECONDS)
+                if (chunk == null) {
+                    if (!started && pending.isNotEmpty() && SystemClock.elapsedRealtime() - firstAt > MAX_PREBUFFER_WAIT_MS) {
+                        startNow()
+                    }
+                    continue
+                }
                 if (chunk === endAudio) {
+                    startNow() // the reply is complete: play whatever is left
                     if (frames > 0) pcm?.finish(frames)
                     break
                 }
-                val p = pcm ?: PcmPlayer(KOKORO_RATE).also {
-                    pcm = it
-                    player = it
+                if (started) {
+                    write(chunk)
+                    continue
                 }
-                if (frames == 0L) ReplyTiming.sound()
-                p.write(chunk)
-                frames += chunk.size
+                if (pending.isEmpty()) firstAt = SystemClock.elapsedRealtime()
+                pending.add(chunk)
+                pendingMs += chunk.size * 1000L / KOKORO_RATE
+                if (pendingMs >= preBufferMs()) startNow()
             }
         } catch (e: Throwable) {
             Log.w("AlfredSpeaker", "Playing speech failed", e)

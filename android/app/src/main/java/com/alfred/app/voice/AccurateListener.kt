@@ -67,7 +67,7 @@ class AccurateListener(
         try {
             val detector = SileroVad(ModelManager(context).file(VoiceModels.VAD, "silero_vad.onnx").absolutePath)
             try {
-                val turn = TurnDetector(noSpeechTimeoutMs = 8_000)
+                val turn = TurnDetector(endSilenceMs = 600, noSpeechTimeoutMs = 8_000)
                 MicCapture().capture(512) { chunk ->
                     audio.add(chunk)
                     detector.accept(chunk)
