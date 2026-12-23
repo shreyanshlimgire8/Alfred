@@ -1,13 +1,8 @@
-import asyncio
-import json
-
-import httpx
 import pytest
 
 from app import assist
-from app.ai import gemini
 
-from test_assist import FakeProvider, gem, setup, step  # noqa: F401
+from test_assist import FakeProvider, setup, step  # noqa: F401
 
 
 @pytest.mark.parametrize(
@@ -43,16 +38,3 @@ def test_agent_step_confirm_flag_adds_the_confirmation_rule():
     step()
     assert "irreversible" in FakeProvider.calls[0]["system"]
     assert "irreversible" not in FakeProvider.calls[1]["system"]
-
-
-def test_generate_asks_again_without_thinking_when_a_model_refuses_the_setting(monkeypatch):
-    monkeypatch.setattr(gemini, "_blocked", {})
-
-    def handler(req):
-        if "thinkingConfig" in json.loads(req.content).get("generationConfig", {}):
-            return httpx.Response(400, json={"error": {"message": "Thinking budget is not supported"}})
-        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "fine"}]}}]})
-
-    p, seen = gem(handler)
-    assert asyncio.run(p.generate([{"text": "x"}], "sys")) == "fine"
-    assert len(seen) == 2

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.alfred.app.ApiException
 import com.alfred.app.AuthRepository
 import com.alfred.app.SessionStore
 import com.alfred.app.access.AssistApi
@@ -97,9 +98,15 @@ class AccurateListener(
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Accurate listening failed", e)
+            // Say what actually went wrong (the server's own reason when it gave one).
+            val why = when {
+                e is ApiException && e.code == 401 -> "Your sign-in has expired."
+                e is ApiException -> (e.message ?: "").take(140)
+                else -> e.javaClass.simpleName
+            }
             main.post {
                 onListeningChanged(false)
-                onProblem("I could not understand you just now. Check your connection and try again.")
+                onProblem("I could not understand you just now: $why")
             }
         }
     }

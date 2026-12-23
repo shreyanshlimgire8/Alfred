@@ -154,19 +154,13 @@ class GeminiProvider:
             "generationConfig": config,
         }
         last_error = ""
-        # Short jobs (transcription, the next step on the screen) answer much faster without thinking.
-        # Models that do not take the setting answer 400 and are asked again without it.
-        fast = dict(payload, generationConfig={**config, "thinkingConfig": {"thinkingBudget": 0}})
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(60, connect=10), transport=self.transport
         ) as client:
             for model in self._models():
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 try:
-                    headers = {"x-goog-api-key": self.api_key}
-                    r = await client.post(url, json=fast, headers=headers)
-                    if r.status_code == 400 and "think" in _google_message(r.content).lower():
-                        r = await client.post(url, json=payload, headers=headers)
+                    r = await client.post(url, json=payload, headers={"x-goog-api-key": self.api_key})
                 except httpx.HTTPError:
                     raise ProviderError("Could not reach the AI provider")
                 if r.status_code == 404:
