@@ -5,6 +5,9 @@ sealed interface AgentAction {
     data class Tap(val id: Int?, val text: String?) : AgentAction
     data class Type(val text: String, val id: Int?) : AgentAction
     data class Scroll(val down: Boolean) : AgentAction
+    data class LongPress(val id: Int) : AgentAction
+    data object Enter : AgentAction
+    data class Ask(val question: String, val options: List<String>) : AgentAction
     data object Back : AgentAction
     data object Home : AgentAction
     data object Wait : AgentAction
@@ -17,6 +20,9 @@ sealed interface AgentAction {
         is Tap -> if (id != null) "tapped element $id" else "tapped \"$text\""
         is Type -> "typed \"${text.take(40)}\"" + (id?.let { " into element $it" } ?: "")
         is Scroll -> if (down) "scrolled down" else "scrolled up"
+        is LongPress -> "pressed and held element $id"
+        Enter -> "pressed enter"
+        is Ask -> "asked the owner"
         Back -> "pressed back"
         Home -> "went to the home screen"
         Wait -> "waited"
@@ -52,6 +58,8 @@ class PhoneAgent(
     private val maxSteps: Int = 25,
     private val onStatus: (String) -> Unit = {},
     private val stillWanted: () -> Boolean = { true },
+    /** Shows [question] with [options] to the owner and returns the one chosen, or null if cancelled. */
+    private val ask: suspend (String, List<String>) -> String? = { _, _ -> null },
 ) {
     suspend fun run(goal: String): AgentResult {
         val history = ArrayList<String>()
@@ -69,6 +77,14 @@ class PhoneAgent(
             when (action) {
                 is AgentAction.Done -> return AgentResult(true, action.message, step)
                 is AgentAction.Fail -> return AgentResult(false, action.message, step)
+                is AgentAction.Ask -> {
+                    val choice = ask(action.question, action.options)
+                        ?: return AgentResult(false, "Cancelled.", step)
+                    history.add("asked the owner \"${action.question}\" and they chose \"$choice\"")
+                    lastKey = ""
+                    repeats = 0
+                    continue
+                }
                 else -> Unit
             }
             val key = view.fingerprint.toString() + action.toString()

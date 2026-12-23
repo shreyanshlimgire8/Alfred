@@ -8,14 +8,19 @@ import com.alfred.app.SessionStore
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 /** Asks the backend what to do next on the screen. */
-class BackendPlanner(private val api: AssistApi, private val apps: List<String>) : Planner {
+class BackendPlanner(
+    private val api: AssistApi,
+    private val apps: List<String>,
+    private val confirmRisky: Boolean = false,
+) : Planner {
     override suspend fun next(goal: String, screen: ScreenView, history: List<String>, step: Int): AgentAction =
         try {
-            parseAction(api.agentStep(goal, screen.text, history, apps, step))
+            parseAction(api.agentStep(goal, screen.text, history, apps, step, confirmRisky))
         } catch (e: ApiException) {
             AgentAction.Fail(if (e.code == 401) "Your sign-in has expired." else "I could not reach the server.")
         }
@@ -30,6 +35,17 @@ class BackendPlanner(private val api: AssistApi, private val apps: List<String>)
             "tap" -> AgentAction.Tap(o.int("id"), o.str("text"))
             "type" -> AgentAction.Type(o.str("text") ?: "", o.int("id"))
             "scroll" -> AgentAction.Scroll(o.str("direction") != "up")
+            "long_press" -> o.int("id")?.let { AgentAction.LongPress(it) }
+                ?: AgentAction.Fail("I could not work out the next step.")
+            "enter" -> AgentAction.Enter
+            "ask" -> {
+                val options = o["options"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+                if (options.size >= 2) {
+                    AgentAction.Ask(o.str("question") ?: "Which one?", options)
+                } else {
+                    AgentAction.Fail("I could not work out the next step.")
+                }
+            }
             "back" -> AgentAction.Back
             "home" -> AgentAction.Home
             "wait" -> AgentAction.Wait
@@ -52,12 +68,25 @@ object PhoneControl {
         val api = AssistApi(store, AuthRepository(store))
         val launcher = AppLauncher(context, service)
         val appNames = launcher.apps().map { it.label }.distinct().sorted().take(300)
+        val overlay = ChoiceOverlay(context, service)
         val agent = PhoneAgent(
             screen = AccessibilityScreen(service, launcher),
-            planner = BackendPlanner(api, appNames),
+            planner = BackendPlanner(api, appNames, PhoneControlSettings(context).confirmRisky),
             onStatus = onStatus,
+            ask = { question, options -> overlay.ask(question, options) },
         )
         return agent.run(goal)
+    }
+
+    /**
+     * Asks "[question]" with Yes and No when the owner switched on confirmations. True if it may go ahead:
+     * confirmations are off, they said yes, or nothing can be shown to ask them.
+     */
+    suspend fun confirm(context: Context, question: String): Boolean {
+        if (!PhoneControlSettings(context).confirmRisky) return true
+        val overlay = ChoiceOverlay(context, AlfredAccessibilityService.instance)
+        if (!overlay.canShow()) return true
+        return overlay.ask(question, listOf("Yes", "No")) == "Yes"
     }
 
     /** Waits for WhatsApp's chat to open, then presses its send button. True if it was pressed. */

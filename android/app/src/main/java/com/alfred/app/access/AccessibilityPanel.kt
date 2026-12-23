@@ -5,11 +5,13 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -53,6 +56,22 @@ fun AccessibilityPanel() {
                     "To switch it on: open Accessibility settings, choose Alfred under Installed apps, and turn it " +
                         "on. If Android says the setting is restricted, open Alfred's App info, tap the three dots " +
                         "and choose Allow restricted settings, then try again.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            val settings = remember { PhoneControlSettings(ctx) }
+            var confirm by remember { mutableStateOf(settings.confirmRisky) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Switch(
+                    checked = confirm,
+                    onCheckedChange = {
+                        confirm = it
+                        settings.confirmRisky = it
+                    },
+                )
+                Text(
+                    if (confirm) "Alfred asks Yes or No before calls, texts and risky steps"
+                    else "Alfred does calls, texts and risky steps without asking",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

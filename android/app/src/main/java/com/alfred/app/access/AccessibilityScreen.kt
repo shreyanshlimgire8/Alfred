@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +80,8 @@ class AccessibilityScreen(
         is AgentAction.Tap -> tap(action)
         is AgentAction.Type -> type(action)
         is AgentAction.Scroll -> scroll(action.down)
+        is AgentAction.LongPress -> longPress(action.id)
+        AgentAction.Enter -> enter()
         AgentAction.Back -> global(AccessibilityService.GLOBAL_ACTION_BACK)
         AgentAction.Home -> global(AccessibilityService.GLOBAL_ACTION_HOME)
         AgentAction.Wait -> {
@@ -86,7 +89,7 @@ class AccessibilityScreen(
             null
         }
         is AgentAction.OpenApp -> launcher.open(action.name)
-        is AgentAction.Done, is AgentAction.Fail -> null
+        is AgentAction.Done, is AgentAction.Fail, is AgentAction.Ask -> null
     }
 
     private fun global(code: Int): String? =
@@ -123,6 +126,35 @@ class AccessibilityScreen(
         if (r.isEmpty) return "That element cannot be tapped."
         val path = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
         return if (gesture(path, 60)) null else "The tap did not work."
+    }
+
+    private suspend fun longPress(id: Int): String? {
+        val node = nodes.getOrNull(id) ?: return "There is no element $id on this screen."
+        var n: AccessibilityNodeInfo? = node
+        var hops = 0
+        while (n != null && hops < 6) {
+            if (n.isLongClickable && n.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return null
+            n = n.parent
+            hops++
+        }
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        if (r.isEmpty) return "That element cannot be pressed."
+        val path = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
+        return if (gesture(path, 900)) null else "The long press did not work."
+    }
+
+    /** Presses the keyboard's enter, search or send key in the focused text box. */
+    private fun enter(): String? {
+        val node = service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: nodes.firstOrNull { it.isFocused && it.isEditable }
+            ?: return "No text box is focused."
+        if (Build.VERSION.SDK_INT >= 30 &&
+            node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        ) {
+            return null
+        }
+        return "The enter key did not work here. Tap the send or search button instead."
     }
 
     private suspend fun type(a: AgentAction.Type): String? {

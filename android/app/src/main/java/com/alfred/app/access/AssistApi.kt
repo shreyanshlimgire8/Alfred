@@ -56,13 +56,21 @@ class AssistApi(private val store: SessionStore, private val auth: AuthRepositor
     }
 
     /** One turn of the phone-control agent: the screen goes up, the next action comes back as JSON. */
-    suspend fun agentStep(goal: String, screen: String, history: List<String>, apps: List<String>, step: Int): JsonObject {
+    suspend fun agentStep(
+        goal: String,
+        screen: String,
+        history: List<String>,
+        apps: List<String>,
+        step: Int,
+        confirmRisky: Boolean = false,
+    ): JsonObject {
         val body = buildJsonObject {
             put("goal", goal)
             put("screen", screen)
             putJsonArray("history") { history.forEach { add(it) } }
             putJsonArray("apps") { apps.forEach { add(it) } }
             put("step", step)
+            put("confirm_risky", confirmRisky)
         }.toString()
         val text = post("/agent/step", body)
         return Http.json.parseToJsonElement(text).jsonObject["action"]?.jsonObject ?: JsonObject(emptyMap())
