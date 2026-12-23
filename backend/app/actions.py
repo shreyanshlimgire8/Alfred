@@ -62,21 +62,26 @@ TOOL_DECLARATIONS = [
     ),
     _tool(
         "open_app",
-        "Open any app installed on the user's phone by its name (for example Spotify, Camera, WhatsApp).",
+        "Only open an app and nothing else, by its name (for example Spotify, Camera). If the user also wants "
+        "something done inside the app, call phone_task once instead and include opening the app in its goal.",
         {"app_name": {**_S, "description": "App name as the user said it"}},
         ["app_name"],
     ),
     _tool(
         "whatsapp_message",
-        "Send a WhatsApp message to a contact. The phone operates WhatsApp itself and sends it. Give "
-        "contact_name for someone saved in contacts, or phone_number if the user dictated one.",
+        "Send a WhatsApp message to a person or a group. The phone operates WhatsApp itself and sends it. "
+        "contact_name is the name of the contact or the group as the user said it; phone_number only if the "
+        "user dictated one. If several chats match, the phone asks the user which one.",
         {"contact_name": _S, "phone_number": _S, "message": _S},
         ["message"],
     ),
     _tool(
         "phone_task",
-        "Do a multi-step job by operating the phone screen like a person: tapping, typing and scrolling "
-        "in any app. Use it only when no other tool fits. Describe the whole goal in one sentence.",
+        "Do anything on the phone by operating its screen like a person, in any app: tapping, typing, "
+        "scrolling, searching, sending. Use it for every job inside an app (for example asking ChatGPT "
+        "something, playing a song, ordering, changing a setting, posting) and for anything no other tool "
+        "covers. Call it once with the whole goal in one sentence, including opening the app and sending or "
+        "finishing at the end. The phone asks the user if something is unclear, so do not ask first.",
         {"goal": {**_S, "description": "What to get done, e.g. Turn on dark mode in settings"}},
         ["goal"],
     ),
