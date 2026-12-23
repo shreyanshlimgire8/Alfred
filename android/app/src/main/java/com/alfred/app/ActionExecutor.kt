@@ -161,8 +161,23 @@ object ActionExecutor {
         return intent to null
     }
 
+    /** What to ask the owner before a call or message, when confirmations are switched on. */
+    private fun questionFor(name: String, args: JsonObject): String {
+        val who = args.str("contact_name") ?: args.str("phone_number") ?: "this number"
+        return when (name) {
+            "call" -> "Call $who?"
+            "send_sms" -> "Text $who: \"${args.str("message") ?: ""}\"?"
+            else -> "WhatsApp $who: \"${args.str("message") ?: ""}\"?"
+        }
+    }
+
     /** Returns null on success, or a short description of what went wrong. */
     suspend fun run(context: Context, name: String, args: JsonObject): String? {
+        if ((name == "call" || name == "send_sms" || name == "whatsapp_message") &&
+            !PhoneControl.confirm(context, questionFor(name, args))
+        ) {
+            return "Cancelled."
+        }
         when (name) {
             "open_app" -> return AppLauncher(context, AlfredAccessibilityService.instance)
                 .open(args.str("app_name") ?: return "No app was named.")
@@ -217,7 +232,19 @@ object ActionExecutor {
     /** Opens the chat with the message typed in, then presses send if phone control is on. */
     private suspend fun sendWhatsApp(context: Context, args: JsonObject): String? {
         val (intent, problem) = whatsAppIntent(context, args)
-        if (intent == null) return problem ?: "That request was not valid, so nothing was done."
+        if (intent == null) {
+            // Not a saved contact with a number (a group, a chat from an unsaved number, two contacts with the
+            // same name): let the phone agent find the chat in WhatsApp itself, asking if several fit.
+            val who = args.str("contact_name") ?: args.str("phone_number")
+            val message = args.str("message")
+            if (who == null || message == null || !PhoneControl.isOn()) {
+                return problem ?: "That request was not valid, so nothing was done."
+            }
+            val goal = "In WhatsApp, open the chat named \"$who\" (a contact or a group; use the search if it is " +
+                "not visible), type the message \"$message\" and press send."
+            val result = PhoneControl.runTask(context, goal)
+            return if (result.success) null else result.message
+        }
         val service = AlfredAccessibilityService.instance
         try {
             (service ?: context).startActivity(intent)

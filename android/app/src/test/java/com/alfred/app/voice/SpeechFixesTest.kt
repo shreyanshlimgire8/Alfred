@@ -9,7 +9,7 @@ class SpeechFixesTest {
         setOf(
             "what's", "what", "is", "the", "time", "Wayne", "Manor", "let", "us", "do", "not", "cannot", "will",
             "app", "moon", "light", "Monday", "it", "hello", "world", "hand", "dog", "dogs", "I", "am", "they", "are",
-            "have", "would",
+            "have", "would", "five", "six", "seven",
         ),
     )
     private val pron = SpeechFixes.defaultPronunciations
@@ -73,7 +73,7 @@ class SpeechFixesTest {
 
     @Test
     fun punctuationAndNumbersStayPut() {
-        assertEquals("what's 5, 6? 7!", fix("What's 5, 6? 7!"))
+        assertEquals("what's five, six? seven!", fix("What's 5, 6? 7!"))
     }
 
     @Test
@@ -86,5 +86,15 @@ class SpeechFixesTest {
         val m = SpeechFixes.parsePronunciations("# note\nSiya = See ya\n bad line \nRaj=Raaj\n")
         assertEquals(mapOf("siya" to "See ya", "raj" to "Raaj"), m)
         assertEquals("See ya", SpeechFixes.fix("Siya", list, m))
+    }
+
+    @Test
+    fun endingsTheDictionaryLacksFallBackToTheBaseWord() {
+        val l = SetWordList(setOf("organize", "move", "quick", "hand", "plan", "story"))
+        assertEquals("organize", SpeechFixes.fix("organizing", l, emptyMap()))
+        assertEquals("move", SpeechFixes.fix("moved", l, emptyMap()))
+        assertEquals("quick", SpeechFixes.fix("quickly", l, emptyMap()))
+        assertEquals("plan", SpeechFixes.fix("planning", l, emptyMap()))
+        assertEquals("story", SpeechFixes.fix("stories", l, emptyMap()))
     }
 }

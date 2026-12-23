@@ -16,7 +16,8 @@ class SetWordList(private val words: Set<String>) : WordList {
  * words and slang are spoken fine, but a word missing from the voice's dictionary is skipped without a
  * sound. That hits capitalised contractions (What's), possessives (Wayne's) and unusual names
  * (Shreyansh, WhatsApp). Each such word is respelled to something the voice knows, and a word nothing
- * else works for is spelled out letter by letter, so nothing is left out.
+ * else works for is spelled out letter by letter, so nothing is left out. Digits, times and money are
+ * turned into words first ([NumberWords]).
  */
 object SpeechFixes {
     private val WORD = Regex("[A-Za-z]+(?:['\u2019][A-Za-z]+)*")
@@ -48,7 +49,7 @@ object SpeechFixes {
         if (!lexicon.isFile) return
         val set = HashSet<String>(131_072)
         lexicon.forEachLine { line ->
-            val end = line.indexOf(' ')
+            val end = line.indexOfFirst { it == ' ' || it == '\t' }
             if (end > 0) set.add(line.substring(0, end))
         }
         if (set.isNotEmpty()) words = SetWordList(set)
@@ -77,7 +78,7 @@ object SpeechFixes {
     fun fix(text: String): String = fix(text, words, defaultPronunciations + custom)
 
     fun fix(text: String, list: WordList?, pronunciations: Map<String, String>): String =
-        WORD.replace(text) { m -> fixWord(m.value.replace('\u2019', '\''), list, pronunciations) }
+        WORD.replace(NumberWords.speak(text)) { m -> fixWord(m.value.replace('\u2019', '\''), list, pronunciations) }
 
     private fun fixWord(word: String, list: WordList?, pron: Map<String, String>): String {
         val lower = word.lowercase()
@@ -141,15 +142,51 @@ object SpeechFixes {
 
     private fun fixUnknown(word: String, lower: String, list: WordList): String {
         if (list.has(lower)) return lower
+        // An ending the dictionary does not have (organizing, moved, quickly): say the word it comes from.
+        stems(lower).firstOrNull { it.length >= 3 && list.has(it) }?.let { return it }
         // Two known words stuck together (for example "moonlight" style names): say them apart.
         for (i in lower.length - 3 downTo 3) {
             val left = lower.substring(0, i)
             val right = lower.substring(i)
             if (list.has(left) && list.has(right)) return "$left $right"
         }
-        // A plural or possessive of a known word.
-        if (lower.endsWith("s") && lower.length > 3 && list.has(lower.dropLast(1))) return lower
         // Last resort: spell it out, so it is heard rather than skipped.
         return word.uppercase().toList().joinToString(" ")
+    }
+
+    /** Possible base words of [w], most likely first. */
+    private fun stems(w: String): List<String> {
+        val out = ArrayList<String>()
+        fun add(x: String) {
+            if (x.length >= 3) out.add(x)
+            if (x.length >= 4 && x[x.length - 1] == x[x.length - 2]) out.add(x.dropLast(1))
+        }
+        when {
+            w.endsWith("ies") -> add(w.dropLast(3) + "y")
+            w.endsWith("ing") -> {
+                add(w.dropLast(3))
+                add(w.dropLast(3) + "e")
+            }
+            w.endsWith("ied") -> add(w.dropLast(3) + "y")
+            w.endsWith("ed") -> {
+                add(w.dropLast(2))
+                add(w.dropLast(1))
+            }
+            w.endsWith("es") -> {
+                add(w.dropLast(2))
+                add(w.dropLast(1))
+            }
+            w.endsWith("ly") -> add(w.dropLast(2))
+            w.endsWith("est") -> {
+                add(w.dropLast(3))
+                add(w.dropLast(2))
+            }
+            w.endsWith("er") -> {
+                add(w.dropLast(2))
+                add(w.dropLast(1))
+            }
+            w.endsWith("s") -> add(w.dropLast(1))
+        }
+        return out
     }
 }
