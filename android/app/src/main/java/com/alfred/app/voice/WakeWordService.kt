@@ -35,11 +35,11 @@ import com.alfred.app.MainActivity
  * ([MicGain]); quiet speech is otherwise missed. The last two seconds are kept, so on a wake the words said
  * just before and after the phrase are not lost.
  *
- * Battery: the keyword model is tiny and runs on one thread. Audio is read in 0.4 second blocks so the
- * processor wakes about twice a second, not ten times. Listening stops by itself while battery saver is on
+ * Battery: the keyword model is tiny and runs on one thread. Audio is read in 0.1 second blocks so the phrase
+ * is noticed as soon as it is said. Listening stops by itself while battery saver is on
  * or the battery is under 15% and not charging. [WakeStatus] shows the measured processor use.
  *
- * On hearing the phrase it plays a short beep and then either talks with the user without opening Alfred
+ * On hearing the phrase it either talks with the user without opening Alfred
  * ([HandsFree], when it is switched on and ready) or posts a "Tap to talk" notification and tries to open
  * Alfred.
  */
@@ -55,7 +55,8 @@ class WakeWordService : Service() {
         private const val ID_HEARD = 42
         private const val TAG = "WakeWordService"
         private const val LOW_BATTERY_PERCENT = 15
-        private const val PREROLL_BLOCKS = 5 // 2 seconds of 0.4 second blocks
+        private const val PREROLL_BLOCKS = 20 // 2 seconds of 0.1 second blocks
+        private const val TALKING_RMS = 0.025f // half the level speech is brought to by MicGain
 
         /** Set by the main screen: true while Alfred is visible. */
         @Volatile var appVisible = false
@@ -86,6 +87,9 @@ class WakeWordService : Service() {
 
     /** The audio heard just before the wake phrase was confirmed (at the right volume). */
     @Volatile private var lastPreroll: List<FloatArray> = emptyList()
+
+    /** True if you carried on speaking straight after the wake phrase. */
+    @Volatile private var stillTalking = false
 
     private var guardCheckedAt = 0L
     private var guardReason: String? = null
@@ -237,6 +241,9 @@ class WakeWordService : Service() {
             val loaded = WakeWordEngine(models.dir(WakeModels.KWS), line)
             engine = loaded
             CrashReporter.clearBreadcrumb(this)
+            if (HandsFree.ready(this)) {
+                runCatching { handsFree.warmUp() }.onFailure { Log.w(TAG, "Could not get ready early", it) }
+            }
 
             while (alive) {
                 refreshStatus()
@@ -257,6 +264,7 @@ class WakeWordService : Service() {
             fail("The wake word stopped: ${e.message ?: e.javaClass.simpleName}")
         } finally {
             runCatching { engine?.release() }
+            runCatching { handsFree.release() }
             CrashReporter.clearBreadcrumb(this)
         }
     }
@@ -294,12 +302,11 @@ class WakeWordService : Service() {
             record.startRecording()
             WakeStatus.problem = null
             cpuLastAt = 0L
-            // 0.4 second blocks: the processor wakes about twice a second instead of ten times.
-            val blockSeconds = 0.4f
+            val blockSeconds = 0.1f
             val buffer = FloatArray((SAMPLE_RATE * blockSeconds).toInt())
             val gain = MicGain()
             val recent = ArrayDeque<FloatArray>()
-            while (alive && shouldListen()) {
+            fun readBlock(): Boolean {
                 var filled = 0
                 while (filled < buffer.size && alive) {
                     val n = record.read(buffer, filled, buffer.size - filled, AudioRecord.READ_BLOCKING)
@@ -309,7 +316,17 @@ class WakeWordService : Service() {
                 gain.process(buffer, blockSeconds)
                 recent.addLast(buffer.copyOf())
                 if (recent.size > PREROLL_BLOCKS) recent.removeFirst()
+                return true
+            }
+            while (alive && shouldListen()) {
+                if (!readBlock()) return false
                 if (engine.accept(buffer)) {
+                    // A moment more shows whether you paused or went straight on with the request.
+                    var loud = 0
+                    repeat(3) { i ->
+                        if (readBlock() && i > 0 && MicGain.rms(buffer) > TALKING_RMS) loud++
+                    }
+                    stillTalking = loud == 2
                     lastPreroll = recent.toList()
                     return true
                 }
@@ -346,14 +363,12 @@ class WakeWordService : Service() {
         WakeStatus.heardCount += 1
         WakeStatus.lastHeardAt = System.currentTimeMillis()
         cooldownUntil = SystemClock.elapsedRealtime() + 4_000
-        runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80).startTone(ToneGenerator.TONE_PROP_ACK, 200) }
-
         // Talk without opening Alfred when that is switched on and everything it needs is there.
         if (HandsFree.isEnabled(this)) {
             val missing = HandsFree.missing(this)
             if (missing == null) {
                 try {
-                    handsFree.converse({ alive && !appVisible && !paused }, lastPreroll)
+                    handsFree.converse({ alive && !appVisible && !paused }, lastPreroll, stillTalking)
                 } catch (e: InterruptedException) {
                     throw e
                 } catch (e: Throwable) {
@@ -367,6 +382,7 @@ class WakeWordService : Service() {
             WakeStatus.problem = "Hands-free is on but not ready: $missing. Showing Tap to talk instead."
         }
 
+        runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80).startTone(ToneGenerator.TONE_PROP_ACK, 200) }
         val open = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(MainActivity.EXTRA_WAKE, true)

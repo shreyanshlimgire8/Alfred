@@ -25,8 +25,8 @@ class VoiceSettingsRepository(context: Context) {
      * Kokoro voice chosen in Voice Lab, nicer but slower to start on many phones).
      */
     var chatVoice: String
-        get() = prefs.getString("chat_voice", null) ?: "phone"
-        set(value) = prefs.edit().putString("chat_voice", value).apply()
+        get() = prefs.getString("chat_voice_v2", null) ?: "phone"
+        set(value) = prefs.edit().putString("chat_voice_v2", value).apply()
 
     /** The owner's own respellings for names the voice gets wrong, one "name = how it sounds" per line. */
     var pronunciations: String

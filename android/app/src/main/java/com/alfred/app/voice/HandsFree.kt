@@ -4,6 +4,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -55,22 +57,15 @@ import kotlinx.coroutines.withTimeout
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** The listening models, kept loaded for a while after use because loading the recogniser takes seconds. */
+/** The listening models, kept loaded while the wake word runs because loading them takes seconds. */
 private object HandsFreeEngines {
-    private const val IDLE_UNLOAD_MS = 600_000L
-    private val timer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "alfred-hf-unload").apply { isDaemon = true } }
     private var vad: VoiceActivityDetector? = null
     private var asr: OfflineSpeechRecognizer? = null
-    private var unload: ScheduledFuture<*>? = null
 
     @Synchronized
     fun get(context: Context): Pair<VoiceActivityDetector, OfflineSpeechRecognizer> {
-        unload?.cancel(false)
         val models = ModelManager(context)
         val detector = vad ?: SileroVad(models.file(VoiceModels.VAD, "silero_vad.onnx").absolutePath).also { vad = it }
         val recognizer = asr ?: SherpaRecognizer(models.dir(VoiceModels.ASR)).also { asr = it }
@@ -78,13 +73,7 @@ private object HandsFreeEngines {
     }
 
     @Synchronized
-    fun idle() {
-        unload?.cancel(false)
-        unload = timer.schedule({ release() }, IDLE_UNLOAD_MS, TimeUnit.MILLISECONDS)
-    }
-
-    @Synchronized
-    private fun release() {
+    fun release() {
         vad?.release()
         vad = null
         asr?.release()
@@ -149,6 +138,50 @@ class HandsFree(private val context: Context) {
     private val prefs = context.getSharedPreferences("alfred_handsfree", Context.MODE_PRIVATE)
     private val notes = context.getSystemService(NotificationManager::class.java)
     private val island = AlfredIsland(context)
+    private val fast = FastListener(context)
+
+    /** Gets the voice and the listening models ready before the first wake word. */
+    fun warmUp() {
+        withVoice {
+            it.beginSpeech()
+            it.stopSpeaking()
+        }
+        HandsFreeEngines.get(context)
+    }
+
+    /** Frees the listening models. Call from the thread that runs [converse]. */
+    fun release() = HandsFreeEngines.release()
+
+    private fun beep() {
+        runCatching {
+            val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
+            tone.startTone(ToneGenerator.TONE_PROP_ACK, 150)
+            main.postDelayed({ tone.release() }, 400)
+        }
+    }
+
+    /**
+     * One request after the wake phrase (or a follow-up). Uses the phone's speech service, which is quick and
+     * accurate; Alfred's own models take over if it can't be used.
+     */
+    private fun hear(
+        noSpeechMs: Int,
+        stillWanted: () -> Boolean,
+        stripPhrase: String?,
+        api: AssistApi,
+        onReady: () -> Unit,
+    ): String? {
+        val result = fast.listen(noSpeechMs.toLong(), stillWanted, onReady) { island.body(it) }
+        return when (result) {
+            is FastListener.Result.Heard ->
+                if (stripPhrase != null) WakeStrip.strip(result.text, stripPhrase) else result.text
+            FastListener.Result.Silence -> null
+            FastListener.Result.Unavailable -> {
+                onReady()
+                listenForCommand(noSpeechMs, stillWanted, emptyList(), null, api)
+            }
+        }
+    }
 
     @Volatile private var voice: Voice? = null
 
@@ -178,9 +211,10 @@ class HandsFree(private val context: Context) {
 
     /**
      * Runs the whole exchange. Blocks the calling (background) thread until it is over. [preroll] is the audio
-     * heard just before the wake word was confirmed, already at the right volume.
+     * heard around the wake word, already at the right volume. [stillTalking] means you carried on speaking
+     * straight after the wake word, so the request starts inside that audio.
      */
-    fun converse(callerWanted: () -> Boolean, preroll: List<FloatArray> = emptyList()) {
+    fun converse(callerWanted: () -> Boolean, preroll: List<FloatArray> = emptyList(), stillTalking: Boolean = false) {
         island.resetDismissed()
         // Tapping the panel at the top of the screen sends Alfred away.
         val stillWanted: () -> Boolean = { callerWanted() && !island.dismissed }
@@ -196,15 +230,15 @@ class HandsFree(private val context: Context) {
                 WakeStatus.state = "Listening to you"
                 island.heading("LISTENING")
                 island.body("")
-                var text: String? = if (turns == 0) {
-                    listenForCommand(8_000, stillWanted, preroll, phrase, assist)
-                } else {
-                    listenForCommand(5_000, stillWanted, emptyList(), null, assist)
+                var text: String? = when {
+                    turns == 0 && stillTalking -> listenForCommand(8_000, stillWanted, preroll, phrase, assist)
+                    turns == 0 -> hear(8_000, stillWanted, phrase, assist) { beep() }
+                    else -> hear(5_000, stillWanted, null, assist) {}
                 }
                 if (turns == 0 && text != null && text.isBlank()) {
                     // Only the wake phrase was said: wait for the request itself.
                     island.body("At your service.")
-                    text = listenForCommand(8_000, stillWanted, emptyList(), null, assist)
+                    text = hear(8_000, stillWanted, null, assist) { beep() }
                 }
                 if (text.isNullOrBlank()) {
                     if (turns == 0) say("I didn't catch that.", stillWanted)
@@ -224,7 +258,6 @@ class HandsFree(private val context: Context) {
         } finally {
             withVoice { it.stopSpeaking() }
             island.hide(1500)
-            HandsFreeEngines.idle()
             CrashReporter.clearBreadcrumb(context)
         }
     }
@@ -467,7 +500,7 @@ class HandsFree(private val context: Context) {
                 quiet++
                 if (quiet >= 3) return
             }
-            Thread.sleep(250)
+            Thread.sleep(100)
         }
     }
 }
