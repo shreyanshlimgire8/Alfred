@@ -15,6 +15,7 @@ from .actions import TOOL_DECLARATIONS, validate_action
 from .ai import ChatMessage, ProviderError, Status, TextDelta, ToolCall, get_provider
 from .auth import AuthedUser, current_user
 from .assist import router as assist_router
+from .chat_reply import router as chat_reply_router
 from .config import Settings, get_settings
 from .db import Store
 from .search import WEB_SEARCH_DECLARATION, run_web_search
@@ -24,6 +25,7 @@ log = logging.getLogger("alfred")
 app = FastAPI(title="Alfred API", version="0.6.0")
 
 app.include_router(assist_router)
+app.include_router(chat_reply_router)
 
 DEFAULT_BOT_NAME = "Alfred"
 ACTION_ONLY_REPLY = "On it."
@@ -46,9 +48,13 @@ ACTIONS_PROMPT = (
     "To call or text someone saved in the user's contacts, pass their name as contact_name and the "
     "phone looks up the number. Never invent phone numbers. Use open_app to open an app, whatsapp_message "
     "to send a WhatsApp message, and phone_task only for jobs no other tool can do.\n"
-    "You cannot yet schedule a message or a phone task to run later. If asked to do something at a "
-    "later time, say so plainly and offer a reminder instead; never set an alarm or timer in place of "
-    "sending a message or doing a task, and never send it early.\n"
+    "To do something at a later time, call phone_task with a goal in exactly this form: 'Schedule at "
+    "YYYY-MM-DD HH:MM: <what to do>' (the user's local time, 24-hour clock, under 300 characters, with "
+    "any message written out in full, for example: send the WhatsApp message \'Happy birthday Raj!\' to "
+    "Raj). Never use an alarm or timer instead. Say the phone must have internet then and no PIN lock.\n"
+    "To keep chatting with someone on WhatsApp for the user (replying as messages arrive), call "
+    "phone_task with the goal 'Auto chat with <name>: <how to reply>'. To end it, use the goal "
+    "'Stop auto chat'.\n"
     "For navigation or directions, if the user has not said how they are travelling, call no tool and "
     "ask: car, bike, walking or public transport? Once you know, keep the destination already agreed in "
     "this conversation and call open_url with "
