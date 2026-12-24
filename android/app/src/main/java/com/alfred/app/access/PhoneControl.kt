@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.accessibility.AccessibilityNodeInfo
 import com.alfred.app.ApiException
 import com.alfred.app.AuthRepository
+import com.alfred.app.ClientHints
 import com.alfred.app.SessionStore
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
@@ -17,8 +18,10 @@ class BackendPlanner(
     private val api: AssistApi,
     private val apps: List<String>,
     private val confirmRisky: Boolean = false,
+    private val eyes: Eyes? = null,
 ) : Planner {
     override suspend fun next(goal: String, screen: ScreenView, history: List<String>, step: Int): AgentAction {
+        eyes?.act(goal, history)?.let { return it }
         var last: ApiException? = null
         // A dropped connection or a busy model usually works a moment later.
         for (attempt in 1..3) {
@@ -76,12 +79,24 @@ object PhoneControl {
 
     /** Does [goal] by operating the screen. [onStatus] gets a short note for each step. */
     suspend fun runTask(context: Context, goal: String, onStatus: (String) -> Unit = {}): AgentResult {
+        ClientHints.init(context)
         when (val command = TaskCommand.parse(goal)) {
             is TaskCommand.Schedule -> return Scheduler.schedule(context, command.date, command.time, command.goal)
             is TaskCommand.Chat -> return AutoChat.start(command.contact, command.instructions)
             is TaskCommand.StopChat -> {
                 AutoChat.stop()
                 return AgentResult(true, "Stopped.", 0)
+            }
+            is TaskCommand.Remember -> {
+                ClientHints.remember(command.fact)
+                return AgentResult(true, "Remembered.", 0)
+            }
+            is TaskCommand.Forget -> {
+                return if (ClientHints.forget(command.words) > 0) {
+                    AgentResult(true, "Forgotten.", 0)
+                } else {
+                    AgentResult(false, "I had nothing like that remembered.", 0)
+                }
             }
             null -> Unit
         }
@@ -95,7 +110,7 @@ object PhoneControl {
         return WorkPill.run(context, "Working\u2026") { say ->
             val agent = PhoneAgent(
                 screen = AccessibilityScreen(service, launcher),
-                planner = BackendPlanner(api, appNames, PhoneControlSettings(context).confirmRisky),
+                planner = BackendPlanner(api, appNames, PhoneControlSettings(context).confirmRisky, Eyes(service, api)),
                 onStatus = { note ->
                     say(note)
                     onStatus(note)

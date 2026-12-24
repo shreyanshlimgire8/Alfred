@@ -16,13 +16,21 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * What the phone tells the Alfred backend along with a request: the chosen model mode and roughly where you
- * are. Also counts the AI requests made today.
+ * What the phone tells the Alfred backend along with a request: model choices, what you asked Alfred to
+ * remember and roughly where you are. Also counts the AI requests made today.
  */
 object ClientHints {
     @Volatile private var prefs: SharedPreferences? = null
 
-    private val AI_PATHS = listOf("/chat", "/chat/reply", "/agent/step", "/transcribe")
+    private val AI_PATHS = listOf("/chat", "/chat/reply", "/agent/step", "/agent/look", "/transcribe")
+
+    /** The kinds of work that can each have their own model. */
+    val TASKS = listOf(
+        "chat" to "Everyday chat",
+        "hard" to "Coding, maths and planning",
+        "phone" to "Phone control",
+        "reply" to "Auto chat replies",
+    )
 
     fun init(context: Context) {
         prefs = context.applicationContext.getSharedPreferences("alfred_hints", Context.MODE_PRIVATE)
@@ -36,6 +44,42 @@ object ClientHints {
             prefs?.edit()?.putString("model", value)?.apply()
         }
 
+    fun taskModel(task: String): String = prefs?.getString("task_$task", null) ?: "auto"
+
+    fun setTaskModel(task: String, value: String) {
+        prefs?.edit()?.putString("task_$task", value)?.apply()
+    }
+
+    fun memories(): List<String> =
+        prefs?.getString("memory", null)?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
+
+    private fun saveMemories(items: List<String>) {
+        prefs?.edit()?.putString("memory", items.joinToString("\n"))?.apply()
+    }
+
+    /** Keeps the newest facts within what a request can carry. */
+    fun remember(fact: String) {
+        val clean = fact.replace("\n", " ").trim().take(200)
+        if (clean.isEmpty()) return
+        val items = (memories() - clean + clean).toMutableList()
+        while (items.sumOf { it.length + 1 } > 1500) items.removeAt(0)
+        saveMemories(items)
+    }
+
+    /** Removes the facts that contain [words]. Returns how many went. */
+    fun forget(words: String): Int {
+        val before = memories()
+        val after = before.filterNot { it.contains(words.trim().trimEnd('.'), ignoreCase = true) }
+        saveMemories(after)
+        return before.size - after.size
+    }
+
+    fun dailyLimit(model: String): Int = prefs?.getInt("limit_$model", 0) ?: 0
+
+    fun setDailyLimit(model: String, limit: Int) {
+        prefs?.edit()?.putInt("limit_$model", limit)?.apply()
+    }
+
     val city: String get() = prefs?.getString("city", null) ?: ""
 
     fun requestsToday(): Int =
@@ -47,13 +91,19 @@ object ClientHints {
         prefs?.edit()?.putString("day", LocalDate.now().toString())?.putInt("count", next)?.apply()
     }
 
+    private fun encoded(text: String) = URLEncoder.encode(text, "UTF-8")
+
     /** Adds the hints to requests that go to the AI, and to no others. */
     fun decorate(request: Request): Request {
         val path = request.url.encodedPath
         if (AI_PATHS.none { path.endsWith(it) }) return request
         count()
-        val builder = request.newBuilder().header("X-Alfred-Model", model)
-        if (city.isNotEmpty()) builder.header("X-Alfred-City", URLEncoder.encode(city, "UTF-8"))
+        val builder = request.newBuilder()
+            .header("X-Alfred-Model", model)
+            .header("X-Alfred-Tasks", TASKS.joinToString(";") { "${it.first}=${taskModel(it.first)}" })
+        if (city.isNotEmpty()) builder.header("X-Alfred-City", encoded(city))
+        val memory = memories().joinToString("\n")
+        if (memory.isNotEmpty()) builder.header("X-Alfred-Memory", encoded(memory))
         return builder.build()
     }
 

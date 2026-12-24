@@ -76,6 +76,19 @@ class AssistApi(private val store: SessionStore, private val auth: AuthRepositor
         return Http.json.parseToJsonElement(text).jsonObject["action"]?.jsonObject ?: JsonObject(emptyMap())
     }
 
+    /** A step judged from a picture of the screen (JPEG, base64). */
+    suspend fun agentLook(goal: String, image: String, history: List<String>, about: String, taps: Int): JsonObject {
+        val body = buildJsonObject {
+            put("goal", goal.take(300))
+            put("image", image)
+            putJsonArray("history") { history.takeLast(20).forEach { add(it) } }
+            put("about", about)
+            put("taps", taps)
+        }.toString()
+        val text = post("/agent/look", body)
+        return Http.json.parseToJsonElement(text).jsonObject["action"]?.jsonObject ?: JsonObject(emptyMap())
+    }
+
     /** The next message for an auto chat, or null when the owner should take over. */
     suspend fun chatReply(contact: String, instructions: String, lines: List<Pair<Boolean, String>>): String? {
         val body = buildJsonObject {

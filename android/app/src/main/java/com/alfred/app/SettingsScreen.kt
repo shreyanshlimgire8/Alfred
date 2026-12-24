@@ -51,7 +51,7 @@ import kotlinx.coroutines.delay
 
 private class Permission(val title: String, val why: String, val allowed: Boolean, val allow: () -> Unit)
 
-private val MODELS = listOf(
+internal val MODELS = listOf(
     "auto" to "Auto: picks by how hard the request is",
     "fast" to "Fast: quickest replies",
     "deep" to "Deep reasoning: strongest first",
@@ -63,7 +63,7 @@ private val MODELS = listOf(
 )
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = TextStyle(brush = AccentBrush, fontSize = 13.sp, fontWeight = FontWeight.Medium))
         Column(
@@ -74,7 +74,7 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 }
 
 @Composable
-private fun Line(title: String, detail: String, end: @Composable () -> Unit) {
+internal fun Line(title: String, detail: String, end: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, color = Manor.Ivory, fontSize = 15.sp)
@@ -122,7 +122,7 @@ fun SettingsScreen(vm: AlfredViewModel, onBack: () -> Unit, onOpenVoiceLab: () -
     val permissions = remember(tick) {
         buildList {
             add(
-                Permission("Phone control", "Lets Alfred tap, type and read the screen", PhoneControl.isOn()) {
+                Permission("Phone control", "Lets Alfred tap, type and see the screen", PhoneControl.isOn()) {
                     open(Settings.ACTION_ACCESSIBILITY_SETTINGS, false)
                 },
             )
@@ -208,12 +208,9 @@ fun SettingsScreen(vm: AlfredViewModel, onBack: () -> Unit, onOpenVoiceLab: () -
                 }
             }
         }
-        Section("USAGE AND LOCATION") {
-            val today = remember(tick) { ClientHints.requestsToday() }
+        MoreSettings()
+        Section("LOCATION") {
             val city = remember(tick) { ClientHints.city }
-            Line("AI requests today", "Counted on this phone; Google's remaining quota is not visible to apps") {
-                Text("$today", color = Manor.Ivory, fontSize = 18.sp)
-            }
             Line("Your area", city.ifEmpty { "Unknown until location is allowed" }) {
                 TextButton(onClick = { ClientHints.refreshLocation(ctx) }) { Text("Refresh") }
             }
