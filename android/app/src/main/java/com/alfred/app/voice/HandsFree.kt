@@ -104,6 +104,12 @@ class HandsFree(private val context: Context) {
         private const val CHANNEL_HEARD = "wake_heard"
         private const val RECENT_CONVERSATION_MS = 10 * 60_000L
 
+        /** Saying just one of these ends the conversation. */
+        private val GOODBYE = Regex(
+            "(stop|cancel|never ?mind|that'?s all|that is all|no thanks|thank you|thanks|bye|goodbye)( alfred)?[.!]?",
+            RegexOption.IGNORE_CASE,
+        )
+
         fun isEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("hands_free", true)
 
@@ -139,6 +145,7 @@ class HandsFree(private val context: Context) {
     private val notes = context.getSystemService(NotificationManager::class.java)
     private val island = AlfredIsland(context)
     private val fast = FastListener(context)
+    private val bargeIn = BargeIn(context)
 
     /** Gets the voice and the listening models ready before the first wake word. */
     fun warmUp() {
@@ -150,7 +157,10 @@ class HandsFree(private val context: Context) {
     }
 
     /** Frees the listening models. Call from the thread that runs [converse]. */
-    fun release() = HandsFreeEngines.release()
+    fun release() {
+        bargeIn.release()
+        HandsFreeEngines.release()
+    }
 
     private fun beep() {
         runCatching {
@@ -244,6 +254,7 @@ class HandsFree(private val context: Context) {
                     if (turns == 0) say("I didn't catch that.", stillWanted)
                     break
                 }
+                if (GOODBYE.matches(text.trim())) break
                 island.heading("YOU")
                 island.body(text)
                 WakeStatus.state = "Alfred is answering"
@@ -426,7 +437,7 @@ class HandsFree(private val context: Context) {
         }
         if (full.isNotBlank()) island.body(full.trim())
         withVoice { it.endSpeech(full) }
-        waitUntilSilent(stillWanted)
+        waitUntilSilent(stillWanted, interruptible = true)
         if (actions.isNotEmpty()) handleActions(backend, actions, stillWanted)
         return Reply(true, newConversation)
     }
@@ -486,21 +497,37 @@ class HandsFree(private val context: Context) {
         waitUntilSilent(stillWanted)
     }
 
-    /** Waits for the spoken reply to finish so Alfred does not hear himself. */
-    private fun waitUntilSilent(stillWanted: () -> Boolean) {
+    /**
+     * Waits for the spoken reply to finish so Alfred does not hear himself. When [interruptible], saying the
+     * wake phrase or tapping the orb cuts him off.
+     */
+    private fun waitUntilSilent(stillWanted: () -> Boolean, interruptible: Boolean = false) {
         val start = SystemClock.elapsedRealtime()
         var started = false
         var quiet = 0
-        while (stillWanted() && SystemClock.elapsedRealtime() - start < 120_000) {
-            val speaking = voice?.isSpeaking() == true
-            if (speaking) {
-                started = true
-                quiet = 0
-            } else if (started || SystemClock.elapsedRealtime() - start > 4_000) {
-                quiet++
-                if (quiet >= 3) return
+        island.interruptRequested = false
+        try {
+            while (stillWanted() && SystemClock.elapsedRealtime() - start < 120_000) {
+                val speaking = voice?.isSpeaking() == true
+                if (interruptible) {
+                    if (speaking) bargeIn.start()
+                    if (island.interruptRequested || bargeIn.heard) {
+                        withVoice { it.stopSpeaking() }
+                        beep()
+                        return
+                    }
+                }
+                if (speaking) {
+                    started = true
+                    quiet = 0
+                } else if (started || SystemClock.elapsedRealtime() - start > 4_000) {
+                    quiet++
+                    if (quiet >= 3) return
+                }
+                Thread.sleep(100)
             }
-            Thread.sleep(100)
+        } finally {
+            bargeIn.stop()
         }
     }
 }

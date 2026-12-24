@@ -18,12 +18,24 @@ class BackendPlanner(
     private val apps: List<String>,
     private val confirmRisky: Boolean = false,
 ) : Planner {
-    override suspend fun next(goal: String, screen: ScreenView, history: List<String>, step: Int): AgentAction =
-        try {
-            parseAction(api.agentStep(goal, screen.text, history, apps, step, confirmRisky))
-        } catch (e: ApiException) {
-            AgentAction.Fail(if (e.code == 401) "Your sign-in has expired." else "I could not reach the server.")
+    override suspend fun next(goal: String, screen: ScreenView, history: List<String>, step: Int): AgentAction {
+        var last: ApiException? = null
+        // A dropped connection or a busy model usually works a moment later.
+        for (attempt in 1..3) {
+            try {
+                return parseAction(api.agentStep(goal, screen.text, history, apps, step, confirmRisky))
+            } catch (e: ApiException) {
+                if (e.code == 401) return AgentAction.Fail("Your sign-in has expired.")
+                last = e
+                if (attempt < 3) delay(1_500L * attempt)
+            }
         }
+        val why = last?.message?.take(140) ?: "unknown"
+        return AgentAction.Fail(
+            if (last?.code == 0) "No connection while working. Set Alfred's battery use to Unrestricted."
+            else "Server error ${last?.code}: $why",
+        )
+    }
 
     companion object {
         private fun JsonObject.str(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
