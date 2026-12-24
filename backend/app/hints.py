@@ -1,0 +1,35 @@
+"""Per-request choices sent by the phone in headers: the model mode and roughly where the user is."""
+
+import re
+from contextvars import ContextVar
+from urllib.parse import unquote_plus
+
+MODE: ContextVar[str] = ContextVar("alfred_mode", default="")
+CITY: ContextVar[str] = ContextVar("alfred_city", default="")
+
+_PREFERRED = {
+    "fast": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
+    "deep": ["gemini-3.8-flash", "gemini-3.6-flash"],
+}
+_HARD = re.compile(
+    r"\b(code|coding|debug|bug|prove|solve|calculate|equation|architecture|analyse|analyze|"
+    r"compare|plan|step by step|in detail|explain why)\b",
+    re.I,
+)
+
+
+def read(headers) -> None:
+    MODE.set(headers.get("x-alfred-model", "")[:40])
+    city = unquote_plus(headers.get("x-alfred-city", ""))
+    CITY.set(re.sub(r"[^\w ,.'-]", " ", city).strip()[:80])
+
+
+def is_hard(message: str) -> bool:
+    return len(message) > 600 or bool(_HARD.search(message))
+
+
+def order(models: list[str], mode: str) -> list[str]:
+    """The same models with the ones this mode (or manually chosen model) wants first."""
+    wanted = _PREFERRED.get(mode, [mode] if mode in models else [])
+    first = [m for m in wanted if m in models]
+    return first + [m for m in models if m not in first]

@@ -4,8 +4,9 @@ import time
 from dataclasses import dataclass
 
 import httpx
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Request
 
+from . import hints
 from .config import Settings, get_settings
 
 
@@ -31,9 +32,11 @@ def _jwt_exp(token: str) -> float | None:
 
 
 async def current_user(
+    request: Request,
     authorization: str = Header(default=""),
     settings: Settings = Depends(get_settings),
 ) -> AuthedUser:
+    hints.read(request.headers)
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(status_code=401, detail="Missing bearer token")
