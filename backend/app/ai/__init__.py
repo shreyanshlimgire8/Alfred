@@ -1,29 +1,72 @@
 from .. import hints
 from .base import AIProvider, ChatMessage, ProviderError, Status, TextDelta, ToolCall
 from .gemini import SMART_MODELS, GeminiProvider
+from .usage import Recorder
+
+MEMORY_PROMPT = (
+    "\n\nTo remember a lasting fact about the user when they ask you to, call phone_task with the goal "
+    "'Remember: <fact>'. To forget one, use 'Forget: <words from it>'."
+)
 
 
 class HintedProvider(GeminiProvider):
-    """Gemini with the phone's choices applied: model mode, automatic routing and location."""
+    """Gemini with the phone's choices applied: models per kind of work, memory, location and usage."""
+
+    recorder: Recorder | None = None
 
     async def stream(self, messages, system_prompt, tools=None, tool_handler=None):
-        city = hints.CITY.get()
-        if city:
+        system_prompt += MEMORY_PROMPT
+        if hints.MEMORY.get():
+            system_prompt += f"\nWhat the user asked you to remember:\n{hints.MEMORY.get()}"
+        if hints.CITY.get():
             system_prompt += (
-                f"\n\nThe phone's location says the user is near {city}. Use it for 'near me', weather "
-                "and local news unless they name another place."
+                f"\n\nThe phone's location says the user is near {hints.CITY.get()}. Use it for 'near me', "
+                "weather and local news unless they name another place."
             )
-        if hints.MODE.get() in ("", "auto") and messages and hints.is_hard(messages[-1].content):
-            first = [m for m in SMART_MODELS if m in self.models]
-            self.models = first + [m for m in self.models if m not in first]
-        async for event in super().stream(messages, system_prompt, tools, tool_handler):
-            yield event
+        hard = bool(messages) and hints.is_hard(messages[-1].content)
+        mode = hints.mode_for("hard" if hard else "chat")
+        if mode in ("", "auto"):
+            if hard:
+                first = [m for m in SMART_MODELS if m in self.models]
+                self.models = first + [m for m in self.models if m not in first]
+        else:
+            self.models = hints.order(self.models, mode)
+        try:
+            async for event in super().stream(messages, system_prompt, tools, tool_handler):
+                yield event
+        finally:
+            await self._save_usage()
+
+    async def generate(self, parts, system_prompt, json_mode=False, max_tokens=1024):
+        task = ""
+        if system_prompt.startswith("You operate an Android phone"):
+            task = "phone"
+        elif system_prompt.startswith("You are writing the next chat message"):
+            task = "reply"
+        mode = hints.mode_for(task)
+        if mode not in ("", "auto"):
+            self.models = hints.order(self.models, mode)
+            if task == "phone":
+                # A chosen model wins over the usual "strongest first" order for phone control, which
+                # the base class applies when the prompt starts with "You operate".
+                system_prompt = "\n" + system_prompt
+                max_tokens = max(max_tokens, 2000)
+        try:
+            return await super().generate(parts, system_prompt, json_mode, max_tokens)
+        finally:
+            await self._save_usage()
+
+    async def _save_usage(self):
+        if self.recorder:
+            await self.recorder.save()
 
 
 def get_provider(settings) -> AIProvider:
     if settings.ai_provider == "gemini":
         provider = HintedProvider(settings.gemini_api_key, settings.gemini_model)
-        provider.models = hints.order(provider.models, hints.MODE.get())
+        if hints.TOKEN.get() and settings.supabase_url:
+            provider.recorder = Recorder(settings.supabase_url, settings.supabase_anon_key, hints.TOKEN.get())
+            provider.transport = provider.recorder
         return provider
     raise ProviderError(f"Unknown AI provider: {settings.ai_provider}")
 

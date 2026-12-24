@@ -1,4 +1,4 @@
-"""Per-request choices sent by the phone in headers: the model mode and roughly where the user is."""
+"""Per-request choices sent by the phone in headers: models, memory and roughly where the user is."""
 
 import re
 from contextvars import ContextVar
@@ -6,6 +6,9 @@ from urllib.parse import unquote_plus
 
 MODE: ContextVar[str] = ContextVar("alfred_mode", default="")
 CITY: ContextVar[str] = ContextVar("alfred_city", default="")
+MEMORY: ContextVar[str] = ContextVar("alfred_memory", default="")
+TASKS: ContextVar[str] = ContextVar("alfred_tasks", default="")
+TOKEN: ContextVar[str] = ContextVar("alfred_token", default="")
 
 _PREFERRED = {
     "fast": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
@@ -22,6 +25,19 @@ def read(headers) -> None:
     MODE.set(headers.get("x-alfred-model", "")[:40])
     city = unquote_plus(headers.get("x-alfred-city", ""))
     CITY.set(re.sub(r"[^\w ,.'-]", " ", city).strip()[:80])
+    MEMORY.set(unquote_plus(headers.get("x-alfred-memory", ""))[:2000].strip())
+    TASKS.set(headers.get("x-alfred-tasks", "")[:300])
+    scheme, _, token = headers.get("authorization", "").partition(" ")
+    TOKEN.set(token if scheme.lower() == "bearer" else "")
+
+
+def mode_for(task: str) -> str:
+    """The choice for this kind of work ("chat", "hard", "phone" or "reply"), else the general one."""
+    for pair in TASKS.get().split(";"):
+        name, _, value = pair.partition("=")
+        if name == task and value not in ("", "auto"):
+            return value
+    return MODE.get()
 
 
 def is_hard(message: str) -> bool:
