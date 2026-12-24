@@ -13,8 +13,15 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import com.alfred.app.voice.AlfredSpeaker
+import com.alfred.app.Voice
+import com.alfred.app.voice.FastListener
+import com.alfred.app.voice.OrbView
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,12 +37,47 @@ class ChoiceOverlay(private val context: Context, private val service: AlfredAcc
     /** Returns the chosen option, or null if the owner cancelled, did not answer in 90 seconds or it cannot be shown. */
     suspend fun ask(question: String, options: List<String>, speak: Boolean = true): String? {
         if (!canShow() || options.isEmpty()) return null
-        if (speak) {
-            runCatching {
-                AlfredSpeaker.get(context).speak(question + " " + options.take(4).joinToString(", or ")) {}
+        // Answer by tapping or just by saying it, whichever comes first.
+        return withTimeoutOrNull(90_000) {
+            coroutineScope {
+                val picked = CompletableDeferred<String?>()
+                val tap = launch { picked.complete(show(question, options)) }
+                val voice = launch(Dispatchers.IO) {
+                    if (speak) sayAloud(question + " " + options.take(4).joinToString(", or "))
+                    val ears = FastListener(context)
+                    var failures = 0
+                    while (isActive && !picked.isCompleted && failures < 3) {
+                        val result = ears.listen(8_000, { isActive && !picked.isCompleted }, {}, {})
+                        if (result is FastListener.Result.Unavailable) {
+                            failures++
+                            delay(500)
+                        } else if (result is FastListener.Result.Heard) {
+                            val choice = VoiceChoice.match(result.text, options)
+                            if (choice != null) picked.complete(choice.option)
+                        }
+                    }
+                }
+                val answer = picked.await()
+                tap.cancel()
+                voice.cancel()
+                answer
             }
         }
-        return withTimeoutOrNull(90_000) { show(question, options) }
+    }
+
+    /** Speaks with the voice chosen for chat and waits until it has finished, so it does not hear itself. */
+    private suspend fun sayAloud(text: String) {
+        val v = withContext(Dispatchers.Main) {
+            val v = voice ?: Voice(context.applicationContext, {}, {}, {}, {}).also { voice = it }
+            v.speak(text)
+            v
+        }
+        var waited = 0
+        delay(400)
+        while (v.isSpeaking() && waited < 12_000) {
+            delay(100)
+            waited += 100
+        }
     }
 
     private suspend fun show(question: String, options: List<String>): String? = withContext(Dispatchers.Main) {
@@ -95,6 +137,11 @@ class ChoiceOverlay(private val context: Context, private val service: AlfredAcc
                     textSize = 18f
                     setPadding(0, dp(6), 0, dp(6))
                 })
+                // Moves with your voice: you can just say the answer.
+                addView(
+                    OrbView(host).apply { mode = OrbView.Mode.LISTENING },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(88)),
+                )
                 addView(ScrollView(host).apply { addView(list) })
             }
 
@@ -126,6 +173,8 @@ class ChoiceOverlay(private val context: Context, private val service: AlfredAcc
     }
 
     private companion object {
+        @Volatile var voice: Voice? = null
+
         const val GOLD = 0xFFC8A45C.toInt()
         const val IVORY = 0xFFEDE6D6.toInt()
     }

@@ -62,7 +62,9 @@ class FastListener(private val context: Context) {
                 speaking.set(true)
             }
 
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) {
+                VoiceLevel.value = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+            }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {
                 ReplyTiming.endOfSpeech()
