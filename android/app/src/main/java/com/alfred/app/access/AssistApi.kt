@@ -16,7 +16,7 @@ import kotlinx.serialization.json.putJsonArray
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
-/** The two server calls that make Alfred accurate and capable: speech to text, and the phone-control agent. */
+/** The server calls that make Alfred accurate and capable: speech to text, phone control and auto chat. */
 class AssistApi(private val store: SessionStore, private val auth: AuthRepository) {
     private suspend fun validSession(): Session {
         var s = store.load() ?: throw ApiException(401, "Signed out")
@@ -74,5 +74,25 @@ class AssistApi(private val store: SessionStore, private val auth: AuthRepositor
         }.toString()
         val text = post("/agent/step", body)
         return Http.json.parseToJsonElement(text).jsonObject["action"]?.jsonObject ?: JsonObject(emptyMap())
+    }
+
+    /** The next message for an auto chat, or null when the owner should take over. */
+    suspend fun chatReply(contact: String, instructions: String, lines: List<Pair<Boolean, String>>): String? {
+        val body = buildJsonObject {
+            put("contact", contact)
+            put("instructions", instructions.take(300))
+            putJsonArray("messages") {
+                lines.forEach { (mine, text) ->
+                    add(
+                        buildJsonObject {
+                            put("me", mine)
+                            put("text", text)
+                        },
+                    )
+                }
+            }
+        }.toString()
+        val text = post("/chat/reply", body)
+        return Http.json.parseToJsonElement(text).jsonObject["reply"]?.jsonPrimitive?.contentOrNull
     }
 }

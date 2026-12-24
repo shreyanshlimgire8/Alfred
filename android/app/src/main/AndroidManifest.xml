@@ -9,9 +9,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Optional: shows what Alfred hears at the top of the screen during hands-free, and lets him start alarms and calls from the background. -->
+    <!-- Optional: shows what Alfred hears during hands-free, and lets him start alarms and calls from the background. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- Scheduled tasks: fire at the exact time and wake the screen. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
@@ -50,6 +54,10 @@
             android:name=".voice.WakeWordService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <receiver
+            android:name=".access.ScheduledTaskReceiver"
+            android:exported="false" />
 
         <!-- Phone control: reads the screen and taps, types and scrolls when asked. Off until switched on in Settings. -->
         <service

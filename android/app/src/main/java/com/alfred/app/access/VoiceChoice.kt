@@ -6,6 +6,7 @@ object VoiceChoice {
     class Answer(val option: String?)
 
     private val CANCEL = Regex("\\b(cancel|never ?mind|stop|forget it)\\b")
+    private val DONT_ASK = Regex("\\b(don'?t|do not|stop) ask(ing)?\\b")
     private val NO = Regex("\\b(no|nope|nah|nahi|don'?t|do not)\\b")
     private val YES = Regex("\\b(yes|yeah|yep|yup|sure|okay|ok|send it|do it|go ahead|confirm|haan)\\b")
     private val ORDINALS = listOf("first", "second", "third", "fourth")
@@ -15,6 +16,9 @@ object VoiceChoice {
         val said = heard.lowercase().trim().trimEnd('.', '!', '?')
         if (said.isEmpty()) return null
         options.firstOrNull { it.lowercase() == said }?.let { return Answer(it) }
+        if (DONT_ASK.containsMatchIn(said)) {
+            options.firstOrNull { it.contains("don't ask", ignoreCase = true) }?.let { return Answer(it) }
+        }
         if (CANCEL.containsMatchIn(said)) return Answer(null)
         val yes = options.firstOrNull { it.equals("yes", ignoreCase = true) }
         val no = options.firstOrNull { it.equals("no", ignoreCase = true) }

@@ -70,10 +70,21 @@ class BackendPlanner(
 
 /** Glue between Alfred's actions and the accessibility service. */
 object PhoneControl {
+    private const val DONT_ASK = "Yes, don't ask again"
+
     fun isOn(): Boolean = AlfredAccessibilityService.isRunning()
 
     /** Does [goal] by operating the screen. [onStatus] gets a short note for each step. */
     suspend fun runTask(context: Context, goal: String, onStatus: (String) -> Unit = {}): AgentResult {
+        when (val command = TaskCommand.parse(goal)) {
+            is TaskCommand.Schedule -> return Scheduler.schedule(context, command.date, command.time, command.goal)
+            is TaskCommand.Chat -> return AutoChat.start(command.contact, command.instructions)
+            is TaskCommand.StopChat -> {
+                AutoChat.stop()
+                return AgentResult(true, "Stopped.", 0)
+            }
+            null -> Unit
+        }
         val service = AlfredAccessibilityService.instance
             ?: return AgentResult(false, "Phone control is off. Switch it on in Voice Lab, then ask me again.", 0)
         val store = SessionStore(context)
@@ -91,14 +102,17 @@ object PhoneControl {
     }
 
     /**
-     * Asks "[question]" with Yes and No when the owner switched on confirmations. True if it may go ahead:
-     * confirmations are off, they said yes, or nothing can be shown to ask them.
+     * Asks "[question]" when the owner switched on confirmations. True if it may go ahead: confirmations are
+     * off, they said yes, or nothing can be shown to ask them.
      */
     suspend fun confirm(context: Context, question: String): Boolean {
-        if (!PhoneControlSettings(context).confirmRisky) return true
+        val settings = PhoneControlSettings(context)
+        if (!settings.confirmRisky) return true
         val overlay = ChoiceOverlay(context, AlfredAccessibilityService.instance)
         if (!overlay.canShow()) return true
-        return overlay.ask(question, listOf("Yes", "No")) == "Yes"
+        val answer = overlay.ask(question, listOf("Yes", "No", DONT_ASK))
+        if (answer == DONT_ASK) settings.confirmRisky = false
+        return answer == "Yes" || answer == DONT_ASK
     }
 
     /** Waits for WhatsApp's chat to open, then presses its send button. True if it was pressed. */
