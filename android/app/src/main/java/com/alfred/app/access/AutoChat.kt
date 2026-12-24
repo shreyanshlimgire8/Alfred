@@ -1,15 +1,9 @@
 package com.alfred.app.access
 
-import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.SystemClock
-import android.view.Gravity
-import android.view.View
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.TextView
 import android.widget.Toast
 import com.alfred.app.ApiException
 import com.alfred.app.AuthRepository
@@ -24,15 +18,14 @@ import kotlinx.coroutines.withContext
 
 /**
  * Keeps a WhatsApp chat going for the owner: waits for the other person, writes a reply in the owner's style
- * and sends it. It only ever types in the chat it started in, shows a Stop pill the whole time, hands back to
- * the owner for anything serious, and ends after [MAX_MINUTES] minutes.
+ * and sends it. It only ever types in the chat it started in, shows the working pill with Stop the whole time,
+ * hands back to the owner for anything serious, and ends after [MAX_MINUTES] minutes.
  */
 object AutoChat {
     private const val MAX_MINUTES = 30
     private const val MAX_REPLIES = 40
 
     @Volatile private var job: Job? = null
-    private var pill: View? = null
 
     fun stop() {
         job?.cancel()
@@ -40,25 +33,25 @@ object AutoChat {
 
     fun start(contact: String, instructions: String): AgentResult {
         val service = AlfredAccessibilityService.instance
-            ?: return AgentResult(false, "Phone control is off. Switch it on in Voice Lab, then ask me again.", 0)
+            ?: return AgentResult(false, "Phone control is off. Switch it on in Settings, then ask me again.", 0)
         stop()
         job = CoroutineScope(Dispatchers.Default).launch {
-            var end = "Auto chat ended."
+            var end = "Auto chat stopped."
             try {
                 val opened = PhoneControl.runTask(
                     service.applicationContext,
                     "In WhatsApp, open the chat named \"$contact\" (use the search if needed). Do not type or send " +
                         "anything. Say done when that chat is open.",
                 )
-                if (!opened.success) {
-                    end = opened.message
+                end = if (!opened.success) {
+                    opened.message
                 } else {
-                    withContext(Dispatchers.Main) { showPill(service, contact) }
-                    end = chat(service, contact, instructions)
+                    WorkPill.run(service.applicationContext, "Chatting with $contact") { _ ->
+                        AgentResult(true, chat(service, contact, instructions), 0)
+                    }.message
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.Main) {
-                    hidePill(service)
                     Toast.makeText(service, end, Toast.LENGTH_LONG).show()
                 }
             }
@@ -134,41 +127,5 @@ object AutoChat {
             }
         }
         return "Auto chat reached its limit and stopped."
-    }
-
-    private fun showPill(service: AlfredAccessibilityService, contact: String) {
-        val density = service.resources.displayMetrics.density
-        fun dp(v: Int) = (v * density).toInt()
-        val view = TextView(service).apply {
-            text = "Alfred is chatting with $contact  \u00B7  Stop"
-            textSize = 14f
-            setTextColor(0xFFFFFFFF.toInt())
-            setPadding(dp(18), dp(10), dp(18), dp(10))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xF02F6BFF.toInt(), 0xF08E54FF.toInt()),
-            ).apply { cornerRadius = dp(24).toFloat() }
-            isClickable = true
-            setOnClickListener { stop() }
-        }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(90)
-        }
-        runCatching {
-            service.getSystemService(WindowManager::class.java).addView(view, params)
-            pill = view
-        }
-    }
-
-    private fun hidePill(service: AlfredAccessibilityService) {
-        pill?.let { runCatching { service.getSystemService(WindowManager::class.java).removeView(it) } }
-        pill = null
     }
 }

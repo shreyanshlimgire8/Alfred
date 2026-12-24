@@ -97,6 +97,7 @@ object Http {
     val jsonMedia = "application/json".toMediaType()
     private val client = OkHttpClient.Builder()
         .callTimeout(90, TimeUnit.SECONDS) // free hosting can take a while to wake up
+        .addInterceptor { chain -> chain.proceed(ClientHints.decorate(chain.request())) }
         .build()
 
     /** For streamed replies: no overall deadline, but fail if the stream goes quiet. */

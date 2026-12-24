@@ -11,8 +11,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,7 +44,6 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -67,7 +64,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -81,15 +79,28 @@ import kotlin.math.abs
 @Composable
 fun AlfredApp(vm: AlfredViewModel = viewModel()) {
     var voiceLabOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) { ClientHints.init(ctx) }
     AlfredTheme {
         Surface(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF15181E), Manor.Night)))) {
+            val glow = Brush.verticalGradient(listOf(Color(0xFF111630), Manor.Night, Manor.Night))
+            Box(Modifier.fillMaxSize().background(glow)) {
                 when {
                     vm.state.booting -> BootScreen()
                     vm.state.server == null -> SetupScreen(vm)
                     vm.state.session == null -> AuthScreen(vm)
                     voiceLabOpen -> VoiceLabScreen(onBack = { voiceLabOpen = false })
-                    else -> ChatScreen(vm, onOpenVoiceLab = { voiceLabOpen = true })
+                    settingsOpen -> SettingsScreen(
+                        vm,
+                        onBack = { settingsOpen = false },
+                        onOpenVoiceLab = { voiceLabOpen = true },
+                    )
+                    else -> ChatScreen(
+                        vm,
+                        onOpenVoiceLab = { voiceLabOpen = true },
+                        onOpenSettings = { settingsOpen = true },
+                    )
                 }
             }
         }
@@ -98,15 +109,14 @@ fun AlfredApp(vm: AlfredViewModel = viewModel()) {
 
 private fun hostOf(url: String?): String = url?.let { Uri.parse(it).host } ?: ""
 
-/** The name, a rule and a line of welcome, at the top of the sign-in screens. */
 @Composable
 private fun Masthead(tagline: String) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Monogram(76.dp)
-        Spacer(Modifier.height(14.dp))
-        Text("ALFRED", style = MaterialTheme.typography.displaySmall, color = Manor.Gold)
+        Spacer(Modifier.height(16.dp))
+        Text("Alfred", style = TextStyle(brush = AccentBrush, fontSize = 36.sp, fontWeight = FontWeight.Light))
         Spacer(Modifier.height(4.dp))
-        Text(tagline, color = Manor.Muted, fontFamily = FontFamily.Serif, fontSize = 15.sp)
+        Text(tagline, color = Manor.Muted, fontSize = 15.sp)
     }
 }
 
@@ -117,9 +127,7 @@ fun BootScreen() {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Monogram(88.dp)
-        Spacer(Modifier.height(16.dp))
-        Text("ALFRED", style = MaterialTheme.typography.displaySmall, color = Manor.Gold)
+        Masthead("")
     }
 }
 
@@ -222,13 +230,22 @@ private fun greeting(): String {
 }
 
 @Composable
-fun ChatScreen(vm: AlfredViewModel, onOpenVoiceLab: () -> Unit) {
+private fun DrawerRow(label: String, onClick: () -> Unit, color: Color = Manor.Ivory) {
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 13.dp),
+    ) {
+        Text(label, color = color, fontSize = 15.sp)
+    }
+}
+
+@Composable
+fun ChatScreen(vm: AlfredViewModel, onOpenVoiceLab: () -> Unit, onOpenSettings: () -> Unit) {
     val s = vm.state
     val ctx = LocalContext.current
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    var showSettings by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ConversationSummary?>(null) }
     var deleteTarget by remember { mutableStateOf<ConversationSummary?>(null) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
@@ -255,13 +272,6 @@ fun ChatScreen(vm: AlfredViewModel, onOpenVoiceLab: () -> Unit) {
     // The list is reversed (newest at the bottom, growing upward), so it stays pinned while streaming.
     LaunchedEffect(s.messages.size) { listState.scrollToItem(0) }
 
-    if (showSettings) {
-        BotSettingsDialog(
-            profile = s.profile,
-            onSave = { vm.saveProfile(it); showSettings = false },
-            onDismiss = { showSettings = false },
-        )
-    }
     renameTarget?.let { c ->
         RenameDialog(
             initial = c.title,
@@ -289,32 +299,20 @@ fun ChatScreen(vm: AlfredViewModel, onOpenVoiceLab: () -> Unit) {
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
-            ModalDrawerSheet {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            ModalDrawerSheet(drawerContainerColor = Manor.Panel) {
+                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                     Monogram(44.dp)
                     Column(Modifier.padding(start = 12.dp)) {
-                        Text(s.profile.botName, style = MaterialTheme.typography.titleLarge, color = Manor.Gold)
+                        Text(s.profile.botName, style = MaterialTheme.typography.titleLarge)
                         Text(s.session?.email ?: "", style = MaterialTheme.typography.bodySmall, color = Manor.Muted)
-                        Text(hostOf(s.server?.backendUrl), style = MaterialTheme.typography.bodySmall, color = Manor.Muted)
                     }
                 }
-                TextButton(onClick = { showSettings = true; scope.launch { drawer.close() } }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                    Text("Customise assistant")
-                }
-                TextButton(onClick = { scope.launch { drawer.close() }; onOpenVoiceLab() }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                    Text("Voice Lab (beta)")
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("Speak replies")
-                    Switch(checked = s.speakReplies, onCheckedChange = { vm.setSpeakReplies(it) })
-                }
+                DrawerRow("New chat", { vm.newChat(); scope.launch { drawer.close() } })
+                DrawerRow("Settings and permissions", { scope.launch { drawer.close() }; onOpenSettings() })
+                DrawerRow("Voice Lab", { scope.launch { drawer.close() }; onOpenVoiceLab() })
                 Text(
-                    "CHATS", style = MaterialTheme.typography.labelMedium, color = Manor.Gold,
-                    modifier = Modifier.padding(16.dp, 14.dp, 16.dp, 4.dp),
+                    "Recent", style = MaterialTheme.typography.labelMedium, color = Manor.Muted,
+                    modifier = Modifier.padding(26.dp, 18.dp, 16.dp, 6.dp),
                 )
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                     s.conversations.forEach { c ->
@@ -330,11 +328,9 @@ fun ChatScreen(vm: AlfredViewModel, onOpenVoiceLab: () -> Unit) {
                     }
                 }
                 if (s.conversations.isNotEmpty()) {
-                    TextButton(onClick = { confirmDeleteAll = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                        Text("Delete all chats", color = MaterialTheme.colorScheme.error)
-                    }
+                    DrawerRow("Delete all chats", { confirmDeleteAll = true }, MaterialTheme.colorScheme.error)
                 }
-                TextButton(onClick = { vm.signOut() }, modifier = Modifier.padding(8.dp)) { Text("Sign out") }
+                DrawerRow("Sign out", { vm.signOut() }, Manor.Muted)
             }
         },
     ) {
@@ -344,32 +340,26 @@ fun ChatScreen(vm: AlfredViewModel, onOpenVoiceLab: () -> Unit) {
                 status = when {
                     s.listening -> "Listening..."
                     s.sending -> "Thinking..."
-                    s.title != "New chat" -> s.title
-                    else -> "At your service"
+                    else -> ""
                 },
-                busy = s.listening || s.sending,
                 onMenu = { scope.launch { drawer.open() } },
                 onNew = { vm.newChat() },
             )
             if (s.messages.isEmpty()) {
-                EmptyChat(
-                    name = s.profile.botName,
-                    onPick = { vm.send(it) },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
+                EmptyChat(onPick = { vm.send(it) }, modifier = Modifier.weight(1f).fillMaxWidth())
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     state = listState,
                     reverseLayout = true,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     items(s.messages.asReversed()) { m -> Bubble(m, s.actionNotes) }
                 }
             }
             s.error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
             }
             InputBar(
                 botName = s.profile.botName,
@@ -384,73 +374,45 @@ fun ChatScreen(vm: AlfredViewModel, onOpenVoiceLab: () -> Unit) {
 }
 
 @Composable
-private fun ChatHeader(name: String, status: String, busy: Boolean, onMenu: () -> Unit, onNew: () -> Unit) {
-    Column {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconTap(onMenu) { MenuIcon(Manor.Ivory) }
-            Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                Text(
-                    name.uppercase(),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Manor.Gold,
-                    letterSpacing = 3.sp,
-                    maxLines = 1,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (busy) {
-                        PulseDot()
-                        Spacer(Modifier.size(6.dp))
-                    }
-                    Text(status, style = MaterialTheme.typography.bodySmall, color = Manor.Muted, maxLines = 1)
-                }
-            }
-            IconTap(onNew) { PlusIcon(Manor.Gold) }
+private fun ChatHeader(name: String, status: String, onMenu: () -> Unit, onNew: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconTap(onMenu) { MenuIcon(Manor.Ivory) }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(name, fontSize = 18.sp, fontWeight = FontWeight.Medium, color = Manor.Ivory, maxLines = 1)
+            if (status.isNotEmpty()) Text(status, style = TextStyle(brush = AccentBrush, fontSize = 12.sp))
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Manor.Hairline))
+        IconTap(onNew) { PlusIcon(Manor.Ivory) }
     }
 }
 
 @Composable
-private fun PulseDot() {
-    val t = rememberInfiniteTransition(label = "pulse")
-    val a by t.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(700, easing = LinearEasing), RepeatMode.Reverse),
-        label = "alpha",
-    )
-    Box(Modifier.size(7.dp).clip(CircleShape).background(Manor.Gold.copy(alpha = a)))
-}
-
-@Composable
-private fun EmptyChat(name: String, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun EmptyChat(onPick: (String) -> Unit, modifier: Modifier = Modifier) {
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+        modifier.verticalScroll(rememberScrollState()).padding(22.dp),
         verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Monogram(72.dp)
-        Spacer(Modifier.height(18.dp))
-        Text("${greeting()}.", style = MaterialTheme.typography.headlineSmall, color = Manor.Ivory)
-        Text(
-            "How may I be of service?",
-            style = MaterialTheme.typography.headlineSmall,
-            color = Manor.Gold,
+        Text(greeting(), style = TextStyle(brush = AccentBrush, fontSize = 38.sp, fontWeight = FontWeight.Light))
+        Text("How can I help?", fontSize = 30.sp, fontWeight = FontWeight.Light, color = Manor.Muted)
+        Spacer(Modifier.height(30.dp))
+        val cards = listOf(
+            "Today's news" to "What's the news today?",
+            "Weather here" to "What's the weather like near me?",
+            "Play music" to "Open YouTube and play some lofi music",
+            "Get there" to "Navigate to the nearest petrol pump",
         )
-        Spacer(Modifier.height(6.dp))
-        Text("$name is listening.", style = MaterialTheme.typography.bodySmall, color = Manor.Muted)
-        Spacer(Modifier.height(24.dp))
-        listOf(
-            "What's the news today?",
-            "Set a timer for 10 minutes",
-            "Wake me at 6:30 tomorrow",
-            "Navigate to the nearest pharmacy",
-        ).forEach { suggestion ->
-            val shape = RoundedCornerShape(18.dp)
-            Box(
-                Modifier.padding(vertical = 4.dp).clip(shape).border(1.dp, Manor.Hairline, shape).clickable { onPick(suggestion) },
-            ) {
-                Text(suggestion, color = Manor.IvorySoft, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        cards.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { (title, prompt) ->
+                    val shape = RoundedCornerShape(22.dp)
+                    Column(
+                        Modifier.weight(1f).height(108.dp).clip(shape).background(Manor.Panel)
+                            .border(1.dp, Manor.Hairline, shape).clickable { onPick(prompt) }.padding(16.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(title, color = Manor.Ivory, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(prompt, color = Manor.Muted, fontSize = 12.sp, maxLines = 2)
+                    }
+                }
             }
         }
     }
@@ -462,32 +424,29 @@ fun Bubble(m: ChatMessage, notes: Map<String, String>) {
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (m.content.isNotEmpty() || m.actions.isEmpty()) {
-            val shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (mine) 18.dp else 4.dp,
-                bottomEnd = if (mine) 4.dp else 18.dp,
-            )
+        if (mine) {
             Surface(
-                shape = shape,
-                color = if (mine) Manor.GoldDeep else Manor.Panel,
-                border = BorderStroke(1.dp, if (mine) Manor.Gold.copy(alpha = 0.45f) else Manor.Hairline),
-                modifier = Modifier.widthIn(max = 330.dp),
+                shape = RoundedCornerShape(24.dp, 24.dp, 6.dp, 24.dp),
+                color = Manor.PanelHigh,
+                modifier = Modifier.widthIn(max = 320.dp),
             ) {
-                if (m.content.isEmpty()) {
-                    TypingDots(Modifier.padding(horizontal = 16.dp, vertical = 14.dp))
-                } else {
-                    val shown = remember(m.content) { markdownText(m.content, Manor.Gold, Manor.PanelHigh) }
-                    Text(
-                        shown,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        color = Manor.Ivory,
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                }
+                Text(
+                    m.content,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    color = Manor.Ivory,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        } else if (m.content.isNotEmpty() || m.actions.isEmpty()) {
+            // Replies sit on the page itself, with a small mark of the accent above.
+            Box(Modifier.size(width = 26.dp, height = 4.dp).clip(CircleShape).background(AccentBrush))
+            if (m.content.isEmpty()) {
+                TypingDots(Modifier.padding(vertical = 8.dp))
+            } else {
+                val shown = remember(m.content) { markdownText(m.content, Manor.Gold, Manor.PanelHigh) }
+                Text(shown, color = Manor.Ivory, style = MaterialTheme.typography.bodyLarge)
             }
         }
         m.actions.forEach { a -> ActionChip(a, notes[a.id]) }
@@ -503,25 +462,28 @@ private fun TypingDots(modifier: Modifier = Modifier) {
         animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
         label = "phase",
     )
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         repeat(3) { i ->
             val a = 0.25f + 0.75f * (1f - abs(((p + i * 0.2f) % 1f) * 2f - 1f))
-            Box(Modifier.size(7.dp).clip(CircleShape).background(Manor.Gold.copy(alpha = a)))
+            Box(Modifier.size(8.dp).clip(CircleShape).background(Manor.Gold.copy(alpha = a)))
         }
     }
 }
 
-/** What Alfred did on the phone, and whether it worked. Actions run without asking. */
+/** What Alfred did on the phone, and whether it worked. */
 @Composable
 fun ActionChip(a: ActionItem, note: String?) {
     val failed = a.status == "failed"
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Manor.PanelHigh,
-        border = BorderStroke(1.dp, (if (failed) Manor.Danger else Manor.Gold).copy(alpha = 0.4f)),
-        modifier = Modifier.widthIn(max = 330.dp),
+    val done = a.status == "done" || a.status == "approved"
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        Modifier.widthIn(max = 340.dp).clip(shape).background(Manor.Panel).border(1.dp, Manor.Hairline, shape)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val dot = if (failed) Manor.Danger else if (done) Color(0xFF5FD6A0) else Manor.Gold
+        Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
+        Column(Modifier.padding(start = 12.dp)) {
             Text(a.summary, style = MaterialTheme.typography.bodyMedium, color = Manor.Ivory)
             val status = when (a.status) {
                 "running" -> "Working..."
@@ -530,11 +492,7 @@ fun ActionChip(a: ActionItem, note: String?) {
                 "rejected" -> "Dismissed"
                 else -> "Not run"
             }
-            Text(
-                status,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (failed) MaterialTheme.colorScheme.error else Manor.Gold,
-            )
+            Text(status, style = MaterialTheme.typography.labelMedium, color = if (failed) Manor.Danger else Manor.Muted)
         }
     }
 }
@@ -550,40 +508,36 @@ fun InputBar(
 ) {
     var text by rememberSaveable { mutableStateOf("") }
     val canSend = text.isNotBlank() && !sending && !listening
-    val pill = RoundedCornerShape(26.dp)
+    val pill = RoundedCornerShape(32.dp)
+    val edge = if (listening) AccentBrush else Brush.linearGradient(listOf(Manor.Hairline, Manor.Hairline))
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
+            .clip(pill).background(Manor.Panel).border(1.dp, edge, pill).padding(6.dp),
         verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
-            Modifier.weight(1f).clip(pill).background(Manor.Panel)
-                .border(1.dp, if (listening) Manor.Gold else Manor.Hairline, pill),
-        ) {
-            TextField(
-                value = if (listening && partial.isNotEmpty()) partial else text,
-                onValueChange = { text = it },
-                enabled = !listening,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(if (listening) "Listening..." else "Message $botName", color = Manor.Muted) },
-                maxLines = 5,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    disabledContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
-                    cursorColor = Manor.Gold,
-                    focusedTextColor = Manor.Ivory,
-                    unfocusedTextColor = Manor.Ivory,
-                    disabledTextColor = Manor.Ivory,
-                ),
-            )
-        }
+        TextField(
+            value = if (listening && partial.isNotEmpty()) partial else text,
+            onValueChange = { text = it },
+            enabled = !listening,
+            modifier = Modifier.weight(1f),
+            placeholder = { Text(if (listening) "Listening..." else "Ask $botName", color = Manor.Muted) },
+            maxLines = 5,
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                disabledContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+                cursorColor = Manor.Gold,
+                focusedTextColor = Manor.Ivory,
+                unfocusedTextColor = Manor.Ivory,
+                disabledTextColor = Manor.Ivory,
+            ),
+        )
         if (canSend) {
             Box(
-                Modifier.size(48.dp).clip(CircleShape).background(Manor.Gold).clickable { onSend(text); text = "" },
+                Modifier.size(52.dp).clip(CircleShape).background(AccentBrush).clickable { onSend(text); text = "" },
                 contentAlignment = Alignment.Center,
             ) { SendIcon(Manor.Night) }
         } else {
@@ -594,31 +548,12 @@ fun InputBar(
 
 @Composable
 private fun MicButton(listening: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val t = rememberInfiniteTransition(label = "mic")
-    val ring by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
-        label = "ring",
-    )
-    Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-        if (listening) {
-            Canvas(Modifier.fillMaxSize()) {
-                drawCircle(
-                    Manor.Gold.copy(alpha = (1f - ring) * 0.5f),
-                    radius = size.minDimension / 2f * (0.8f + 0.2f * ring),
-                )
-            }
-        }
-        Box(
-            Modifier.size(48.dp).clip(CircleShape)
-                .background(if (listening) Manor.Gold else Manor.GoldDeep)
-                .border(1.dp, Manor.Gold.copy(alpha = 0.6f), CircleShape)
-                .clickable(enabled = enabled, onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (listening) StopIcon(Manor.Night) else MicIcon(Manor.Gold)
-        }
+    val fill = if (listening) AccentBrush else Brush.linearGradient(listOf(Manor.PanelHigh, Manor.PanelHigh))
+    Box(
+        Modifier.size(52.dp).clip(CircleShape).background(fill).clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (listening) StopIcon(Manor.Night) else MicIcon(Manor.Ivory)
     }
 }
 
@@ -641,8 +576,8 @@ fun BotSettingsDialog(profile: BotProfile, onSave: (BotProfile) -> Unit, onDismi
                 OutlinedTextField(
                     value = instructions,
                     onValueChange = { instructions = it.take(2000) },
-                    label = { Text("Personality and instructions") },
-                    placeholder = { Text("e.g. Speak casually, keep answers short") },
+                    label = { Text("What Alfred should know about you and how to behave") },
+                    placeholder = { Text("e.g. My best friend is Raj. Keep answers short.") },
                     minLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                 )

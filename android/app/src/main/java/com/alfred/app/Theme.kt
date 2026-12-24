@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,8 +17,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -33,31 +36,33 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** The colours of Wayne Manor at night: charcoal, brass and ivory. */
+/** The colours: deep midnight surfaces with a cool blue to violet accent. */
 object Manor {
-    val Night = Color(0xFF0D0F12)
-    val Panel = Color(0xFF171A20)
-    val PanelHigh = Color(0xFF1F232B)
-    val Gold = Color(0xFFC8A45C)
-    val GoldDeep = Color(0xFF2B2415)
-    val Ivory = Color(0xFFEDE6D6)
-    val IvorySoft = Color(0xFFCFC8B8)
-    val Muted = Color(0xFF9A9486)
-    val Hairline = Color(0xFF2B2F38)
-    val Outline = Color(0xFF4A4F5A)
-    val Danger = Color(0xFFE5736F)
+    val Night = Color(0xFF07080C)
+    val Panel = Color(0xFF11131B)
+    val PanelHigh = Color(0xFF191C28)
+    val Gold = Color(0xFF9DB4FF) // the accent
+    val GoldDeep = Color(0xFF1C2344)
+    val Ivory = Color(0xFFF1F3FA)
+    val IvorySoft = Color(0xFFC9CDDC)
+    val Muted = Color(0xFF7F8599)
+    val Hairline = Color(0xFF222636)
+    val Outline = Color(0xFF3A4058)
+    val Danger = Color(0xFFFF7A85)
 }
+
+val AccentBrush: Brush = Brush.linearGradient(listOf(Color(0xFF6E93FF), Color(0xFFA77BFF), Color(0xFF5FDCEB)))
 
 private val base = Typography()
 
 private val AlfredTypography = base.copy(
-    displaySmall = base.displaySmall.copy(fontFamily = FontFamily.Serif, letterSpacing = 4.sp),
-    headlineSmall = base.headlineSmall.copy(fontFamily = FontFamily.Serif),
-    titleLarge = base.titleLarge.copy(fontFamily = FontFamily.Serif),
-    titleMedium = base.titleMedium.copy(fontFamily = FontFamily.Serif),
+    displaySmall = base.displaySmall.copy(fontWeight = FontWeight.Light),
+    headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.Light),
+    titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Medium),
+    bodyLarge = base.bodyLarge.copy(lineHeight = 26.sp),
 )
 
-/** Always dark: a butler's study, not a bright screen. */
+/** Always dark. */
 @Composable
 fun AlfredTheme(content: @Composable () -> Unit) {
     val scheme = darkColorScheme(
@@ -88,14 +93,15 @@ fun AlfredTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = scheme, typography = AlfredTypography, content = content)
 }
 
-/** The brass "A" in a ring that stands in for a crest. */
+/** The "A" in a gradient ring. */
 @Composable
 fun Monogram(size: Dp, modifier: Modifier = Modifier) {
     Box(
-        modifier.size(size).clip(CircleShape).background(Manor.GoldDeep).border(1.dp, Manor.Gold.copy(alpha = 0.7f), CircleShape),
+        modifier.size(size).clip(CircleShape).background(AccentBrush).padding(1.5.dp)
+            .clip(CircleShape).background(Manor.Night),
         contentAlignment = Alignment.Center,
     ) {
-        Text("A", color = Manor.Gold, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.52f).sp)
+        Text("A", color = Manor.Ivory, fontWeight = FontWeight.Light, fontSize = (size.value * 0.46f).sp)
     }
 }
 
@@ -111,18 +117,17 @@ fun IconTap(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean
 @Composable
 fun MenuIcon(tint: Color) {
     Canvas(Modifier.size(22.dp)) {
-        val stroke = 2.dp.toPx()
-        for (i in 0..2) {
-            val y = size.height * (0.28f + 0.22f * i)
-            drawLine(tint, Offset(2.dp.toPx(), y), Offset(size.width - 2.dp.toPx(), y), strokeWidth = stroke, cap = StrokeCap.Round)
-        }
+        val stroke = 1.8.dp.toPx()
+        val left = 2.dp.toPx()
+        drawLine(tint, Offset(left, size.height * 0.36f), Offset(size.width - left, size.height * 0.36f), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(left, size.height * 0.64f), Offset(size.width * 0.66f, size.height * 0.64f), stroke, StrokeCap.Round)
     }
 }
 
 @Composable
 fun PlusIcon(tint: Color) {
     Canvas(Modifier.size(22.dp)) {
-        val stroke = 2.dp.toPx()
+        val stroke = 1.8.dp.toPx()
         val c = size.width / 2
         drawLine(tint, Offset(3.dp.toPx(), c), Offset(size.width - 3.dp.toPx(), c), strokeWidth = stroke, cap = StrokeCap.Round)
         drawLine(tint, Offset(c, 3.dp.toPx()), Offset(c, size.height - 3.dp.toPx()), strokeWidth = stroke, cap = StrokeCap.Round)
@@ -135,7 +140,7 @@ fun MicIcon(tint: Color) {
         val w = size.width
         val h = size.height
         val stroke = 2.dp.toPx()
-        drawRoundRect(tint, Offset(w * 0.36f, h * 0.06f), Size(w * 0.28f, h * 0.50f), androidx.compose.ui.geometry.CornerRadius(w * 0.14f))
+        drawRoundRect(tint, Offset(w * 0.36f, h * 0.06f), Size(w * 0.28f, h * 0.50f), CornerRadius(w * 0.14f))
         drawArc(
             tint, 0f, 180f, false, Offset(w * 0.22f, h * 0.22f), Size(w * 0.56f, h * 0.48f),
             style = Stroke(stroke, cap = StrokeCap.Round),
@@ -148,21 +153,21 @@ fun MicIcon(tint: Color) {
 @Composable
 fun StopIcon(tint: Color) {
     Canvas(Modifier.size(18.dp)) {
-        drawRoundRect(tint, Offset(size.width * 0.18f, size.height * 0.18f), Size(size.width * 0.64f, size.height * 0.64f), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
+        drawRoundRect(
+            tint, Offset(size.width * 0.18f, size.height * 0.18f), Size(size.width * 0.64f, size.height * 0.64f),
+            CornerRadius(3.dp.toPx()),
+        )
     }
 }
 
 @Composable
 fun SendIcon(tint: Color) {
-    Canvas(Modifier.size(22.dp)) {
-        val path = Path().apply {
-            moveTo(size.width * 0.12f, size.height * 0.12f)
-            lineTo(size.width * 0.92f, size.height * 0.5f)
-            lineTo(size.width * 0.12f, size.height * 0.88f)
-            lineTo(size.width * 0.28f, size.height * 0.5f)
-            close()
-        }
-        drawPath(path, tint)
+    Canvas(Modifier.size(20.dp)) {
+        val stroke = 2.2.dp.toPx()
+        val x = size.width / 2
+        drawLine(tint, Offset(x, size.height * 0.88f), Offset(x, size.height * 0.14f), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(x, size.height * 0.14f), Offset(size.width * 0.18f, size.height * 0.46f), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(x, size.height * 0.14f), Offset(size.width * 0.82f, size.height * 0.46f), stroke, StrokeCap.Round)
     }
 }
 
@@ -184,7 +189,7 @@ fun markdownText(text: String, accent: Color, codeBackground: Color): AnnotatedS
         if (heading != null) line = line.removeRange(heading.range)
         val start = length
         appendInline(line, codeBackground)
-        if (heading != null) addStyle(SpanStyle(fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif, color = accent), start, length)
+        if (heading != null) addStyle(SpanStyle(fontWeight = FontWeight.Bold, color = accent), start, length)
         if (index < lines.lastIndex) append("\n")
     }
 }
@@ -225,6 +230,6 @@ private fun AnnotatedString.Builder.appendInline(s: String, codeBackground: Colo
 fun Suggestion(text: String, onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
     Box(Modifier.clip(shape).border(1.dp, Manor.Hairline, shape).clickable(onClick = onClick)) {
-        Text(text, color = Manor.IvorySoft, fontSize = 14.sp, modifier = androidx.compose.ui.Modifier.then(Modifier.size(width = androidx.compose.ui.unit.Dp.Unspecified, height = androidx.compose.ui.unit.Dp.Unspecified)))
+        Text(text, color = Manor.IvorySoft, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
     }
 }

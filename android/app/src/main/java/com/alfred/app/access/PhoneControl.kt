@@ -32,7 +32,7 @@ class BackendPlanner(
         }
         val why = last?.message?.take(140) ?: "unknown"
         return AgentAction.Fail(
-            if (last?.code == 0) "No connection while working. Set Alfred's battery use to Unrestricted."
+            if (last?.code == 0) "No connection while working. Check Settings, permissions, in Alfred."
             else "Server error ${last?.code}: $why",
         )
     }
@@ -86,19 +86,24 @@ object PhoneControl {
             null -> Unit
         }
         val service = AlfredAccessibilityService.instance
-            ?: return AgentResult(false, "Phone control is off. Switch it on in Voice Lab, then ask me again.", 0)
+            ?: return AgentResult(false, "Phone control is off. Switch it on in Settings, then ask me again.", 0)
         val store = SessionStore(context)
         val api = AssistApi(store, AuthRepository(store))
         val launcher = AppLauncher(context, service)
         val appNames = launcher.apps().map { it.label }.distinct().sorted().take(300)
         val overlay = ChoiceOverlay(context, service)
-        val agent = PhoneAgent(
-            screen = AccessibilityScreen(service, launcher),
-            planner = BackendPlanner(api, appNames, PhoneControlSettings(context).confirmRisky),
-            onStatus = onStatus,
-            ask = { question, options -> overlay.ask(question, options) },
-        )
-        return agent.run(goal)
+        return WorkPill.run(context, "Working\u2026") { say ->
+            val agent = PhoneAgent(
+                screen = AccessibilityScreen(service, launcher),
+                planner = BackendPlanner(api, appNames, PhoneControlSettings(context).confirmRisky),
+                onStatus = { note ->
+                    say(note)
+                    onStatus(note)
+                },
+                ask = { question, options -> overlay.ask(question, options) },
+            )
+            agent.run(goal)
+        }
     }
 
     /**
