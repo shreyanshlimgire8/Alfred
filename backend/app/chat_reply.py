@@ -8,8 +8,10 @@ from pydantic import BaseModel, Field
 from .ai import ProviderError, get_provider
 from .auth import AuthedUser, current_user
 from .config import Settings, get_settings
+from .live import router as live_router
 
 router = APIRouter()
+router.include_router(live_router)
 
 REPLY_PROMPT = (
     "You are writing the next chat message on behalf of the phone's owner. Lines marked ME were written "

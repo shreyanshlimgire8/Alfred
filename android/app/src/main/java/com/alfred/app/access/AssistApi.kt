@@ -2,6 +2,7 @@ package com.alfred.app.access
 
 import com.alfred.app.ApiException
 import com.alfred.app.AuthRepository
+import com.alfred.app.ClientHints
 import com.alfred.app.Http
 import com.alfred.app.Session
 import com.alfred.app.SessionStore
@@ -19,9 +20,10 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
-/** The server calls that make Alfred accurate and capable: speech to text, phone control and auto chat. */
+/** The server calls that make Alfred accurate and capable: speech to text, phone control, auto and live chat. */
 class AssistApi(private val store: SessionStore, private val auth: AuthRepository) {
     private companion object {
         // A thinking model can take well over OkHttp's usual 10 seconds to answer.
@@ -42,14 +44,15 @@ class AssistApi(private val store: SessionStore, private val auth: AuthRepositor
         return s
     }
 
-    private suspend fun post(path: String, body: String): String {
+    private suspend fun post(path: String, body: String, headers: Map<String, String> = emptyMap()): String {
         val server = store.loadServer() ?: throw ApiException(401, "No server configured")
         val session = validSession()
-        val request = Request.Builder()
+        val builder = Request.Builder()
             .url(server.backendUrl + path)
             .header("Authorization", "Bearer ${session.accessToken}")
             .post(body.toRequestBody(Http.jsonMedia))
-            .build()
+        headers.forEach { (name, value) -> builder.header(name, value) }
+        val request = builder.build()
         val (code, text) = withContext(Dispatchers.IO) {
             try {
                 client.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
@@ -110,6 +113,28 @@ class AssistApi(private val store: SessionStore, private val auth: AuthRepositor
         }.toString()
         val text = post("/agent/look", body)
         return Http.json.parseToJsonElement(text).jsonObject["action"]?.jsonObject ?: JsonObject(emptyMap())
+    }
+
+    /** A short-lived token and the session settings for live voice. */
+    suspend fun liveSession(clientTime: String, timezone: String): JsonObject {
+        val body = buildJsonObject {
+            put("client_time", clientTime)
+            put("timezone", timezone)
+        }.toString()
+        val headers = HashMap<String, String>()
+        if (ClientHints.city.isNotEmpty()) headers["X-Alfred-City"] = URLEncoder.encode(ClientHints.city, "UTF-8")
+        val memory = ClientHints.memories().joinToString("\n")
+        if (memory.isNotEmpty()) headers["X-Alfred-Memory"] = URLEncoder.encode(memory, "UTF-8")
+        return Http.json.parseToJsonElement(post("/live/session", body, headers)).jsonObject
+    }
+
+    /** Has the server check (or, for a web search, run) a tool the live model asked for. */
+    suspend fun liveTool(name: String, args: JsonObject): JsonObject {
+        val body = buildJsonObject {
+            put("name", name)
+            put("args", args)
+        }.toString()
+        return Http.json.parseToJsonElement(post("/live/tool", body)).jsonObject
     }
 
     /** The next message for an auto chat, or null when the owner should take over. */
