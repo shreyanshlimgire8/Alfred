@@ -46,11 +46,12 @@ class HintedProvider(GeminiProvider):
         mode = hints.mode_for(task)
         if mode not in ("", "auto"):
             self.models = hints.order(self.models, mode)
-            if task == "phone":
-                # A chosen model wins over the usual "strongest first" order for phone control, which
-                # the base class applies when the prompt starts with "You operate".
-                system_prompt = "\n" + system_prompt
-                max_tokens = max(max_tokens, 2000)
+        # Phone control takes many steps, so it uses the quick models unless one was chosen. Looking at a
+        # picture keeps the stronger ones. The base class puts those first when the prompt starts with
+        # "You operate", so the newline switches that off.
+        if task == "phone" and (mode not in ("", "auto") or "can see a picture" not in system_prompt):
+            system_prompt = "\n" + system_prompt
+            max_tokens = max(max_tokens, 2000)
         try:
             return await super().generate(parts, system_prompt, json_mode, max_tokens)
         finally:

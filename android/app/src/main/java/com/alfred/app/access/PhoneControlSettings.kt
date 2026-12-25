@@ -6,8 +6,11 @@ import android.content.Context
 class PhoneControlSettings(context: Context) {
     private val prefs = context.getSharedPreferences("alfred_phone_control", Context.MODE_PRIVATE)
 
-    /** Ask before calls, texts, WhatsApp messages and risky steps in other apps. Off by default. */
+    /**
+     * Ask before calls, texts, WhatsApp messages and risky steps in other apps. Off by default. The key was
+     * renamed so that a choice saved by an earlier version starts again as off.
+     */
     var confirmRisky: Boolean
-        get() = prefs.getBoolean("confirm_risky", false)
-        set(value) = prefs.edit().putBoolean("confirm_risky", value).apply()
+        get() = prefs.getBoolean("confirm_actions", false)
+        set(value) = prefs.edit().putBoolean("confirm_actions", value).apply()
 }

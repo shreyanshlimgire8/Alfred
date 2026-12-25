@@ -5,6 +5,8 @@ import com.alfred.app.AuthRepository
 import com.alfred.app.Http
 import com.alfred.app.Session
 import com.alfred.app.SessionStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -15,9 +17,22 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.TimeUnit
 
 /** The server calls that make Alfred accurate and capable: speech to text, phone control and auto chat. */
 class AssistApi(private val store: SessionStore, private val auth: AuthRepository) {
+    private companion object {
+        // A thinking model can take well over OkHttp's usual 10 seconds to answer.
+        val client by lazy {
+            Http.streamClient.newBuilder()
+                .readTimeout(75, TimeUnit.SECONDS)
+                .callTimeout(90, TimeUnit.SECONDS)
+                .build()
+        }
+    }
+
     private suspend fun validSession(): Session {
         var s = store.load() ?: throw ApiException(401, "Signed out")
         if (s.expiresAtEpochSec - 60 < System.currentTimeMillis() / 1000) {
@@ -35,7 +50,15 @@ class AssistApi(private val store: SessionStore, private val auth: AuthRepositor
             .header("Authorization", "Bearer ${session.accessToken}")
             .post(body.toRequestBody(Http.jsonMedia))
             .build()
-        val (code, text) = Http.execute(request)
+        val (code, text) = withContext(Dispatchers.IO) {
+            try {
+                client.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
+            } catch (e: InterruptedIOException) {
+                throw ApiException(408, "The server took too long to answer.")
+            } catch (e: IOException) {
+                throw ApiException(0, "Network problem: ${e.javaClass.simpleName}")
+            }
+        }
         if (code !in 200..299) {
             val detail = runCatching { Http.json.parseToJsonElement(text).jsonObject["detail"]?.jsonPrimitive?.contentOrNull }
                 .getOrNull() ?: "Request failed"
