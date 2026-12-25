@@ -52,10 +52,10 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 /**
- * A conversation without opening Alfred. After the wake word it listens with the phone's speech service, sends
- * the request to the chat backend and speaks the answer while it is still being written. You can talk over
- * him. It then keeps listening until you say stop, tap outside the sheet, or nothing is said for
- * [IDLE_LIMIT_MS].
+ * A conversation without opening Alfred. With live voice switched on it is handled by [LiveSession].
+ * Otherwise it listens with the phone's speech service, sends the request to the chat backend and speaks the
+ * answer while it is still being written. You can talk over him. It then keeps listening until you say stop,
+ * tap outside the sheet, or nothing is said for [IDLE_LIMIT_MS].
  *
  * With the "Display over other apps" permission, requests that open other apps are done straight away; without
  * it each becomes a notification to tap.
@@ -154,8 +154,8 @@ class HandsFree(private val context: Context) {
     }
 
     /**
-     * Runs the whole exchange. Blocks the calling (background) thread until it is over. The audio around the
-     * wake word ([preroll], [stillTalking]) is not needed by the phone's speech service.
+     * Runs the whole exchange. Blocks the calling (background) thread until it is over. [preroll] is the audio
+     * heard around the wake word, which live voice sends along; the phone's speech service does not need it.
      */
     fun converse(callerWanted: () -> Boolean, preroll: List<FloatArray> = emptyList(), stillTalking: Boolean = false) {
         island.resetDismissed()
@@ -169,6 +169,17 @@ class HandsFree(private val context: Context) {
         var failures = 0
         var lastHeard = SystemClock.elapsedRealtime()
         island.show("LISTENING")
+        if (LiveSession.isEnabled(context)) {
+            beep()
+            WakeStatus.state = "Live conversation"
+            if (LiveSession(context, island, stillWanted).run(preroll)) {
+                island.hide(800)
+                CrashReporter.clearBreadcrumb(context)
+                return
+            }
+            if (!stillWanted()) return
+            island.show("LISTENING")
+        }
         try {
             while (stillWanted()) {
                 var text = pending

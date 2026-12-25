@@ -15,6 +15,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,17 +31,34 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.alfred.app.voice.LiveSession
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** Settings for memory, a model per kind of work and the Gemini usage dashboard. */
+/** Settings for live voice, memory, a model per kind of work and the Gemini usage dashboard. */
 @Composable
 fun MoreSettings() {
+    LiveVoice()
     MemorySection()
     TaskModels()
     UsageSection()
+}
+
+@Composable
+private fun LiveVoice() {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(LiveSession.isEnabled(ctx)) }
+    Section("LIVE VOICE") {
+        Line(
+            "Gemini 4 Live (beta)",
+            "After the wake word, talk in real time and interrupt at any moment. Uses Google's voice; " +
+                "your audio goes to Google.",
+        ) {
+            Switch(checked = on, onCheckedChange = { on = it; LiveSession.setEnabled(ctx, it) })
+        }
+    }
 }
 
 @Composable
