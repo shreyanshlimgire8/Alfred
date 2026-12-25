@@ -29,9 +29,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 
 /**
- * Chat voice choice with timing of the last reply, wake word and hands-free controls, Alfred's voice speed
- * setting, and one-part-at-a-time checks. If Alfred closes during a check, the crash box on the next launch
- * names the part that was running.
+ * Chat voice choice with timing of the last reply, wake word controls, Alfred's voice speed setting, and
+ * one-part-at-a-time checks. Switches that belong to the whole app are in Settings only. If Alfred closes
+ * during a check, the crash box on the next launch names the part that was running.
  */
 @Composable
 fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
@@ -88,8 +88,6 @@ fun SmokeTestPanel(state: LabState, onRun: (Smoke) -> Unit) {
     }
 
     WakeWordPanel(vm)
-    HandsFreePanel()
-    com.alfred.app.access.AccessibilityPanel()
     PronunciationPanel()
 
     Text("Crash check and voice speed", style = MaterialTheme.typography.titleMedium)

@@ -1,7 +1,12 @@
 from .. import hints
 from .base import AIProvider, ChatMessage, ProviderError, Status, TextDelta, ToolCall
-from .gemini import SMART_MODELS, GeminiProvider
+from .gemini import GeminiProvider
 from .usage import Recorder
+
+# Newer models than the base list. They are used for hard questions and as a last fallback; their free daily
+# quota is small, so everyday chat and phone steps stay on the light models.
+NEW_MODELS = ["gemini-helium", "gemini-4-hydrogen"]
+BEST_MODELS = ["gemini-helium", "gemini-3.6-flash", "gemini-3.8-flash"]
 
 MEMORY_PROMPT = (
     "\n\nTo remember a lasting fact about the user when they ask you to, call phone_task with the goal "
@@ -27,13 +32,23 @@ class HintedProvider(GeminiProvider):
         mode = hints.mode_for("hard" if hard else "chat")
         if mode in ("", "auto"):
             if hard:
-                first = [m for m in SMART_MODELS if m in self.models]
+                first = [m for m in BEST_MODELS if m in self.models]
                 self.models = first + [m for m in self.models if m not in first]
         else:
             self.models = hints.order(self.models, mode)
+        produced = False
         try:
-            async for event in super().stream(messages, system_prompt, tools, tool_handler):
-                yield event
+            try:
+                async for event in super().stream(messages, system_prompt, tools, tool_handler):
+                    produced = True
+                    yield event
+            except ProviderError:
+                if produced or not set(self.models) & set(NEW_MODELS):
+                    raise
+                # A new model may reject something the older ones accept: answer with those instead.
+                self.models = [m for m in self.models if m not in NEW_MODELS]
+                async for event in super().stream(messages, system_prompt, tools, tool_handler):
+                    yield event
         finally:
             await self._save_usage()
 
@@ -65,6 +80,7 @@ class HintedProvider(GeminiProvider):
 def get_provider(settings) -> AIProvider:
     if settings.ai_provider == "gemini":
         provider = HintedProvider(settings.gemini_api_key, settings.gemini_model)
+        provider.models += [m for m in NEW_MODELS if m not in provider.models]
         if hints.TOKEN.get() and settings.supabase_url:
             provider.recorder = Recorder(settings.supabase_url, settings.supabase_anon_key, hints.TOKEN.get())
             provider.transport = provider.recorder
