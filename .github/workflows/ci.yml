@@ -45,7 +45,7 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: "8.10.2"
+          gradle-version: "8.14.3"
 
       # The speech engine is not in Maven, so it is fetched from the official release and verified.
       - name: Fetch sherpa-onnx 2.0.3 (pinned, checksum verified)
