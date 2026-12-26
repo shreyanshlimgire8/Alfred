@@ -7,5 +7,11 @@
 5. Settings, Default assistant: choose Alfred, then use the assistant gesture. He should start listening.
 6. Settings: switch on "Read my calendar", then ask "what's on my calendar this week?"
 7. Switch on "Read my notifications", allow access, then ask "read my notifications".
+8. "Call <a friend who knows it is a test> and say I will be late." Ask what they heard.
+9. "Send <friend> an audio message saying I will be late."
+10. "Good morning" should give a briefing.
+11. In another app, use the wake word or assistant gesture, then ask "what's on my screen?"
+12. Add a name under "Announce messages from" and have them message you.
+13. "Remember that when I say I'm leaving, open Maps." Then say "I'm leaving".
 
 If something fails: Settings, Task log, Copy all, and paste it into the chat.

@@ -98,6 +98,8 @@ object PhoneControl {
                     AgentResult(false, "I had nothing like that remembered.", 0)
                 }
             }
+            is TaskCommand.CallSay -> return CallAndSpeak.call(context, command.contact, command.message)
+            is TaskCommand.AudioMessage -> return CallAndSpeak.sendAudio(context, command.contact, command.message)
             null -> Unit
         }
         val service = AlfredAccessibilityService.instance

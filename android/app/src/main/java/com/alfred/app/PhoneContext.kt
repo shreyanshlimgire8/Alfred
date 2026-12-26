@@ -6,18 +6,29 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.app.Notification
+import android.media.AudioManager
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.speech.tts.TextToSpeech
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.alfred.app.access.AccessibilityScreen
+import com.alfred.app.access.AlfredAccessibilityService
+import com.alfred.app.access.AppLauncher
+import kotlinx.coroutines.runBlocking
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -32,6 +43,37 @@ class AlfredNotificationService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         instance = null
+        voice?.shutdown()
+        voice = null
+    }
+
+    private var voice: TextToSpeech? = null
+    private var lastSaid = ""
+    private var lastAt = 0L
+
+    /** Says who a new message is from, only for the names the owner listed. The text is not read out. */
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        val n = sbn ?: return
+        val names = PhoneContext.announceNames(this)
+        if (names.isEmpty() || n.packageName == packageName || n.isOngoing) return
+        if (n.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        val title = n.notification.extras.getCharSequence("android.title")?.toString().orEmpty()
+        if (names.none { Regex("\\b" + Regex.escape(it) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(title) }) return
+        val audio = getSystemService(AudioManager::class.java)
+        if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL || audio.mode != AudioManager.MODE_NORMAL) return
+        val now = System.currentTimeMillis()
+        if (title == lastSaid && now - lastAt < 60_000) return
+        lastSaid = title
+        lastAt = now
+        val words = "New message from ${title.take(60)}"
+        val ready = voice
+        if (ready != null) {
+            ready.speak(words, TextToSpeech.QUEUE_ADD, null, "announce")
+        } else {
+            voice = TextToSpeech(applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) voice?.speak(words, TextToSpeech.QUEUE_ADD, null, "announce")
+            }
+        }
     }
 
     companion object {
@@ -49,7 +91,16 @@ object PhoneContext {
     private val NOTIFICATIONS = Regex("\\b(notifications?|unread|what did i miss)\\b", RegexOption.IGNORE_CASE)
     private val SECRET = Regex("\\b(otp|password|passcode|verification|cvv|pin)\\b|\\bcode\\b.*\\d{4}|\\d{4}.*\\bcode\\b", RegexOption.IGNORE_CASE)
 
+    private val BRIEFING = Regex("\\b(good morning|brief me|briefing)\\b", RegexOption.IGNORE_CASE)
+    private val SCREEN = Regex(
+        "\\b(on (my|the|this) screen|this screen|reply to this|what does this (mean|say)|summari[sz]e this)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
     @Volatile private var app: Context? = null
+
+    fun announceNames(context: Context): List<String> =
+        prefs(context).getString("announce", null).orEmpty().split(",").map { it.trim() }.filter { it.length > 1 }
 
     fun init(context: Context) {
         app = context.applicationContext
@@ -61,19 +112,39 @@ object PhoneContext {
 
     fun set(context: Context, key: String, on: Boolean) = prefs(context).edit().putBoolean(key, on).apply()
 
+    fun setAnnounce(context: Context, names: String) = prefs(context).edit().putString("announce", names).apply()
+
     /** The text to send with [message], and whether it holds notifications (which other people write). */
     fun forMessage(message: String): Pair<String, Boolean> {
         val context = app ?: return "" to false
         val parts = ArrayList<String>()
         var untrusted = false
-        if (NOTIFICATIONS.containsMatchIn(message) && isOn(context, "notifications")) {
+        val briefing = BRIEFING.containsMatchIn(message)
+        // The server looks for this marker at the very start.
+        if (briefing) parts.add("[briefing]")
+        if (SCREEN.containsMatchIn(message) && isOn(context, "screen")) {
+            screen(context)?.let {
+                parts.add("What is on the phone's screen:\n$it")
+                untrusted = true
+            }
+        }
+        if ((briefing || NOTIFICATIONS.containsMatchIn(message)) && isOn(context, "notifications")) {
             parts.add("Notifications now showing on the phone:\n" + notifications(context))
             untrusted = true
         }
-        if (CALENDAR.containsMatchIn(message) && isOn(context, "calendar")) {
+        if ((briefing || CALENDAR.containsMatchIn(message)) && isOn(context, "calendar")) {
             parts.add("Calendar for the next 7 days:\n" + calendar(context))
         }
         return parts.joinToString("\n\n").take(MAX_CHARS) to untrusted
+    }
+
+    /** The other app's screen as text, or null when there is none to read. */
+    private fun screen(context: Context): String? {
+        val service = AlfredAccessibilityService.instance ?: return null
+        val front = service.rootInActiveWindow?.packageName?.toString()
+        if (front == null || front == context.packageName) return null
+        val view = runBlocking { AccessibilityScreen(service, AppLauncher(context, service)).read() }
+        return view.text.take(1200).ifBlank { null }
     }
 
     private fun notifications(context: Context): String {
@@ -158,7 +229,24 @@ fun PhoneContextSection() {
         calendar = ok
         PhoneContext.set(context, "calendar", ok)
     }
+    var screen by remember { mutableStateOf(PhoneContext.isOn(context, "screen")) }
+    var names by remember { mutableStateOf(PhoneContext.announceNames(context).joinToString(", ")) }
     Section("CALENDAR AND NOTIFICATIONS") {
+        Line("Help with what's on screen", "Sends the screen's text to the AI when you ask about it") {
+            Switch(checked = screen, onCheckedChange = { screen = it; PhoneContext.set(context, "screen", it) })
+        }
+        Line("Announce messages from", "Names separated by commas. Needs notification access.") {}
+        OutlinedTextField(
+            value = names,
+            onValueChange = {
+                names = it.take(200)
+                PhoneContext.setAnnounce(context, names)
+            },
+            placeholder = { Text("e.g. Mum, Raj") },
+        )
+        Line("Notification access", "Needed to read or announce notifications") {
+            TextButton(onClick = { PhoneContext.openNotificationAccess(context) }) { Text("Open") }
+        }
         Line("Read my calendar", "Sent to the AI only when you ask about your calendar or meetings") {
             Switch(
                 checked = calendar,

@@ -34,3 +34,24 @@ def test_calendar_turn_keeps_tools(monkeypatch):
     seen = _run({"x-alfred-phone": "Calendar"}, monkeypatch)
     assert "<phone_data>" in seen["prompt"]
     assert seen["tools"]
+
+
+def test_briefing_keeps_only_web_search(monkeypatch):
+    seen = {}
+
+    async def fake(self, messages, system_prompt, tools=None, tool_handler=None):
+        seen.update(prompt=system_prompt, tools=tools)
+        return
+        yield
+
+    monkeypatch.setattr(GeminiProvider, "stream", fake)
+
+    async def go():
+        hints.read({"x-alfred-phone": "%5Bbriefing%5D", "x-alfred-read-only": "1"})
+        tools = [{"name": "call"}, {"name": "web_search"}]
+        async for _ in HintedProvider("key", "gemini-3.5-flash-lite").stream([], "base", tools):
+            pass
+
+    asyncio.run(go())
+    assert "daily briefing" in seen["prompt"]
+    assert seen["tools"] == [{"name": "web_search"}]

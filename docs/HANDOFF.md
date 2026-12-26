@@ -18,6 +18,7 @@ Latest app build: CI run 92 (passed). The builds after run 88 have not been repo
 | Settings and UI | `SettingsScreen.kt`, `MoreSettings.kt`, `Ui.kt`, `Theme.kt` |
 | Models, memory, location, usage | `ClientHints.kt`, `Usage.kt`, `backend/app/hints.py`, `ai/__init__.py`, `ai/usage.py`, `supabase/ai_usage.sql` |
 | Calendar and notification reading | `PhoneContext.kt` |
+| Spoken call, audio message | `access/CallAndSpeak.kt` |
 
 ## Still to build
 
@@ -26,7 +27,7 @@ Latest app build: CI run 92 (passed). The builds after run 88 have not been repo
 3. (Done) `docs/TESTS.md`.
 4. One Settings hub that absorbs Voice Lab.
 5. Wake word accuracy.
-6. Jarvis abilities: notifications and calendar reading are built (untested, not in live voice). Email, smart home and proactive routines are left.
+6. Jarvis abilities: notifications and calendar reading are built (untested, not in live voice). Also built, untested: spoken calls, WhatsApp audio, briefing, screen help, message announcements. Routines use memory. Email and smart home (no devices yet) are left.
 7. (Built, untested) Default assistant through the ASSIST intent.
 8. Local model for offline use (later).
 9. The owner's orb design, when he sends it.
