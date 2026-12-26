@@ -24,7 +24,7 @@ MEMORY_PROMPT = (
     "say to you at that moment. Remove one with 'Forget: <start of the line>'. To change a setting use "
     "'Remember: setting: <calendar|notifications|screen help|hands free|ask before acting> <on|off>', and "
     "'Remember: announce: <names, comma separated, or nobody>' for spoken message alerts. 'Remember: "
-    "driving mode on' and 'Forget: driving mode' switch driving mode."
+    "driving mode is on' and 'Forget: driving mode is on' switch driving mode."
 )
 
 

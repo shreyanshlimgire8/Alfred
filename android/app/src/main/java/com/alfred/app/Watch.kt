@@ -20,10 +20,10 @@ object Watch {
         .map { it.trim().trimEnd('.') }
         .filter { it.length > 2 }
 
-    /** On while the owner has asked Alfred to remember "driving mode on". */
-    private fun driving(): Boolean = ClientHints.memories().any {
-        it.contains("driving mode", ignoreCase = true) && !it.contains("off", ignoreCase = true)
-    }
+    private val DRIVING = Regex("^driving mode( is)? on\\.?$", RegexOption.IGNORE_CASE)
+
+    /** On only for the saved fact itself, not for a routine that mentions driving mode. */
+    private fun driving(): Boolean = ClientHints.memories().any { DRIVING.matches(it.trim()) }
 
     /** While driving, every new message is announced by its sender. The text is not read out. */
     private fun drivingNotice(n: StatusBarNotification, title: String): String? {

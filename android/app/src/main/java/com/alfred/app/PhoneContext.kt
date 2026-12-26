@@ -106,6 +106,16 @@ object PhoneContext {
         RegexOption.IGNORE_CASE,
     )
 
+    private val SETUP = Regex(
+        "\\b(every|each) (day|weekday|weekend|morning|afternoon|evening|night|week|monday|tuesday|wednesday|" +
+            "thursday|friday|saturday|sunday)s?\\b|\\bdaily\\b(?! briefing)|\\bwhenever\\b|" +
+            "\\bwhen i (plug|unplug|connect|say)\\b|\\b(remember|forget|routines?)\\b|\\b(turn|switch) (on|off)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** A message that sets something up must be able to save it, so no phone data goes with it. */
+    fun isSetup(message: String): Boolean = SETUP.containsMatchIn(message)
+
     @Volatile private var app: Context? = null
 
     fun announceNames(context: Context): List<String> =
@@ -126,6 +136,7 @@ object PhoneContext {
     /** The text to send with [message], and whether it holds notifications (which other people write). */
     fun forMessage(message: String): Pair<String, Boolean> {
         val context = app ?: return "" to false
+        if (isSetup(message)) return "" to false
         val parts = ArrayList<String>()
         var untrusted = false
         val briefing = BRIEFING.containsMatchIn(message)
