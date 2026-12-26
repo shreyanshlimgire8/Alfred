@@ -17,6 +17,14 @@ MEMORY_PROMPT = (
     "the matching tools when they say the phrase. When the user asks to be told when something arrives or "
     "someone messages, use 'Remember: watch: <words the notification would contain, comma separated>'; to stop, "
     "'Forget: watch: <word>'. You only alert them: you never act on a notification by yourself."
+    "\nRoutines and triggers are also saved with phone_task, only when the user asks, in exactly these "
+    "forms: 'Remember: every HH:MM daily: <request>' (24-hour time; instead of daily you may use weekdays, "
+    "weekends or names like mon,fri), 'Remember: when charging: <request>', 'Remember: when unplugged: "
+    "<request>', 'Remember: when bluetooth <device name>: <request>'. The request is what the user would "
+    "say to you at that moment. Remove one with 'Forget: <start of the line>'. To change a setting use "
+    "'Remember: setting: <calendar|notifications|screen help|hands free|ask before acting> <on|off>', and "
+    "'Remember: announce: <names, comma separated, or nobody>' for spoken message alerts. 'Remember: "
+    "driving mode on' and 'Forget: driving mode' switch driving mode."
 )
 
 

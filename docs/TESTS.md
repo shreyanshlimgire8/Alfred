@@ -16,5 +16,10 @@
 14. Open the new "Alfred Camera" icon, photograph some text, and tap Translate or "What is this?".
 15. With notification access on, say "tell me when a message says pineapple", then have someone send that word.
 16. Say "remember driving mode on", have someone message you, then say "forget driving mode".
+17. "Every day at <two minutes from now>, tell me the weather." Wait for the notification and voice.
+18. "When I plug in the charger, read my calendar." Plug it in.
+19. "When I connect to <car name>, turn on driving mode." Allow Nearby devices for Alfred first.
+20. "Turn on screen help." Check the switch in Settings.
+21. "Every day at 20:00, summarise my notifications and draft replies."
 
 If something fails: Settings, Task log, Copy all, and paste it into the chat.

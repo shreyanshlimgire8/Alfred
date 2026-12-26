@@ -26,6 +26,10 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Off until switched on in Settings. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Routines return after a restart, and the Bluetooth trigger reads the device's name. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
@@ -100,6 +104,25 @@
         <receiver
             android:name=".access.ScheduledTaskReceiver"
             android:exported="false" />
+
+        <!-- Routines and triggers set up by message. -->
+        <provider
+            android:name=".AutomationStarter"
+            android:authorities="${applicationId}.automation"
+            android:exported="false" />
+
+        <receiver
+            android:name=".RoutineReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Phone control: reads the screen and taps, types and scrolls when asked. Off until switched on in Settings. -->
         <service
