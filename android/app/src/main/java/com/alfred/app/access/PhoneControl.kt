@@ -108,16 +108,25 @@ object PhoneControl {
         val appNames = launcher.apps().map { it.label }.distinct().sorted().take(300)
         val overlay = ChoiceOverlay(context, service)
         return WorkPill.run(context, "Working\u2026") { say ->
+            val planner = LoggingPlanner(
+                BackendPlanner(api, appNames, PhoneControlSettings(context).confirmRisky, Eyes(service, api)),
+            )
             val agent = PhoneAgent(
                 screen = AccessibilityScreen(service, launcher),
-                planner = BackendPlanner(api, appNames, PhoneControlSettings(context).confirmRisky, Eyes(service, api)),
+                planner = planner,
                 onStatus = { note ->
                     say(note)
                     onStatus(note)
                 },
                 ask = { question, options -> overlay.ask(question, options) },
             )
-            agent.run(goal)
+            var result: AgentResult? = null
+            try {
+                agent.run(goal).also { result = it }
+            } finally {
+                val message = result?.message ?: "Cancelled or crashed."
+                TaskLog.add(context, goal, result?.success == true, message, planner.steps)
+            }
         }
     }
 
@@ -135,19 +144,54 @@ object PhoneControl {
         return answer == "Yes" || answer == DONT_ASK
     }
 
-    /** Waits for WhatsApp's chat to open, then presses its send button. True if it was pressed. */
+    /**
+     * Waits for WhatsApp's chat to open, presses send once, then checks that the message left the box and reads
+     * its tick. True if the message was sent or is on its way.
+     */
     suspend fun pressWhatsAppSend(): Boolean {
         val service = AlfredAccessibilityService.instance ?: return false
-        val screen = AccessibilityScreen(service, AppLauncher(service.applicationContext, service))
+        val context = service.applicationContext
+        val screen = AccessibilityScreen(service, AppLauncher(context, service))
         repeat(12) {
             delay(700)
             val root = service.rootInActiveWindow
             if (root != null && root.packageName?.toString()?.startsWith("com.whatsapp") == true) {
                 val node = findSend(root)
-                if (node != null && screen.click(node) == null) return true
+                val message = entryText(root)
+                if (node != null && screen.click(node) == null) return checkSent(context, service, message)
             }
         }
+        TaskLog.add(context, "WhatsApp message", false, "Could not find the send button.", emptyList())
         return false
+    }
+
+    private fun entryText(root: AccessibilityNodeInfo): String =
+        root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/entry").firstOrNull()?.text?.toString()?.trim().orEmpty()
+
+    private suspend fun checkSent(context: Context, service: AlfredAccessibilityService, message: String): Boolean {
+        var left = false
+        var tick = ""
+        for (i in 0 until 12) {
+            delay(700)
+            val root = service.rootInActiveWindow ?: continue
+            if (root.packageName?.toString()?.startsWith("com.whatsapp") != true) continue
+            left = message.isEmpty() || entryText(root) != message
+            if (!left) continue
+            val last = root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/message_text")
+                .lastOrNull()?.text?.toString()?.trim()
+            // Only trust the tick when the newest bubble is the message just sent.
+            if (last != message) continue
+            tick = root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/status")
+                .lastOrNull()?.contentDescription?.toString().orEmpty()
+            if (tick.equals("Delivered", true) || tick.equals("Read", true)) break
+        }
+        val note = when {
+            !left -> "Pressed send once, but the message still looks unsent. Check the chat."
+            tick.isEmpty() -> "Sent. The tick could not be read."
+            else -> "WhatsApp status: $tick"
+        }
+        TaskLog.add(context, "WhatsApp: ${message.take(60)}", left, note, emptyList())
+        return left
     }
 
     private fun findSend(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {

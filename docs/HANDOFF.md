@@ -20,13 +20,13 @@ Latest app build: CI run 92 (passed). The builds after run 88 have not been repo
 
 ## Still to build
 
-1. Task log in the app showing each step and why a task failed.
-2. Fixed, checked routines for common WhatsApp actions (send once, confirm the tick).
-3. A list of test commands to run after each build.
+1. (Built, untested on phone) Task log in Settings: `access/TaskLog.kt`.
+2. (Partly built, untested) WhatsApp direct send now checks the tick. Group and agent sends are not checked yet.
+3. (Done) `docs/TESTS.md`.
 4. One Settings hub that absorbs Voice Lab.
 5. Wake word accuracy.
 6. Jarvis abilities: notifications, calendar, email, smart home, proactive routines.
-7. Alfred as the default digital assistant app.
+7. (Built, untested) Default assistant through the ASSIST intent.
 8. Local model for offline use (later).
 9. The owner's orb design, when he sends it.
 

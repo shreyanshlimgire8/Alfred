@@ -44,8 +44,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.alfred.app.access.DefaultAssistantSection
 import com.alfred.app.access.PhoneControl
 import com.alfred.app.access.PhoneControlSettings
+import com.alfred.app.access.TaskLogSection
 import com.alfred.app.voice.HandsFree
 import kotlinx.coroutines.delay
 
@@ -208,6 +210,8 @@ fun SettingsScreen(vm: AlfredViewModel, onBack: () -> Unit, onOpenVoiceLab: () -
                 }
             }
         }
+        DefaultAssistantSection()
+        TaskLogSection()
         MoreSettings()
         Section("LOCATION") {
             val city = remember(tick) { ClientHints.city }

@@ -69,7 +69,10 @@ class MainActivity : ComponentActivity() {
 
     private fun handleWake(incoming: Intent?) {
         val wakeIntent = incoming ?: return
-        if (!wakeIntent.getBooleanExtra(EXTRA_WAKE, false)) return
+        // Also opened by the phone's assistant gesture when Alfred is the default assistant.
+        val assist = wakeIntent.action == Intent.ACTION_ASSIST
+        if (!assist && !wakeIntent.getBooleanExtra(EXTRA_WAKE, false)) return
+        if (assist) wakeIntent.action = null
         wakeIntent.removeExtra(EXTRA_WAKE)
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
         window.decorView.post {
