@@ -14,7 +14,9 @@ MEMORY_PROMPT = (
     " To phone someone and speak a message for the user, call phone_task with the goal "
     "'Call and say to <name or number>: <message>'. To send them a spoken audio message on WhatsApp, use "
     "'Audio message to <name>: <message>'. Routines the user asked you to remember are run by calling "
-    "the matching tools when they say the phrase."
+    "the matching tools when they say the phrase. When the user asks to be told when something arrives or "
+    "someone messages, use 'Remember: watch: <words the notification would contain, comma separated>'; to stop, "
+    "'Forget: watch: <word>'. You only alert them: you never act on a notification by yourself."
 )
 
 

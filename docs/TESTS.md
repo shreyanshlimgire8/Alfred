@@ -13,5 +13,7 @@
 11. In another app, use the wake word or assistant gesture, then ask "what's on my screen?"
 12. Add a name under "Announce messages from" and have them message you.
 13. "Remember that when I say I'm leaving, open Maps." Then say "I'm leaving".
+14. Open the new "Alfred Camera" icon, photograph some text, and tap Translate or "What is this?".
+15. With notification access on, say "tell me when a message says pineapple", then have someone send that word.
 
 If something fails: Settings, Task log, Copy all, and paste it into the chat.

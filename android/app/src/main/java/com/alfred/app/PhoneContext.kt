@@ -39,6 +39,7 @@ import java.util.Locale
 class AlfredNotificationService : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
+        ClientHints.init(applicationContext)
     }
 
     override fun onListenerDisconnected() {
@@ -54,18 +55,26 @@ class AlfredNotificationService : NotificationListenerService() {
     /** Says who a new message is from, only for the names the owner listed. The text is not read out. */
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val n = sbn ?: return
+        Watch.check(this, n)?.let {
+            announce(it, it)
+            return
+        }
         val names = PhoneContext.announceNames(this)
         if (names.isEmpty() || n.packageName == packageName || n.isOngoing) return
         if (n.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val title = n.notification.extras.getCharSequence("android.title")?.toString().orEmpty()
         if (names.none { Regex("\\b" + Regex.escape(it) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(title) }) return
+        announce("New message from ${title.take(60)}", title)
+    }
+
+    /** Stays quiet on silent or during a call, and does not repeat itself within a minute. */
+    private fun announce(words: String, key: String) {
         val audio = getSystemService(AudioManager::class.java)
         if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL || audio.mode != AudioManager.MODE_NORMAL) return
         val now = System.currentTimeMillis()
-        if (title == lastSaid && now - lastAt < 60_000) return
-        lastSaid = title
+        if (key == lastSaid && now - lastAt < 60_000) return
+        lastSaid = key
         lastAt = now
-        val words = "New message from ${title.take(60)}"
         val ready = voice
         if (ready != null) {
             ready.speak(words, TextToSpeech.QUEUE_ADD, null, "announce")

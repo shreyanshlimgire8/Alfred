@@ -9,9 +9,11 @@ from .ai import ProviderError, get_provider
 from .auth import AuthedUser, current_user
 from .config import Settings, get_settings
 from .live import router as live_router
+from .see import router as see_router
 
 router = APIRouter()
 router.include_router(live_router)
+router.include_router(see_router)
 
 REPLY_PROMPT = (
     "You are writing the next chat message on behalf of the phone's owner. Lines marked ME were written "

@@ -62,6 +62,20 @@
             </intent-filter>
         </activity>
 
+        <!-- A second icon, "Alfred Camera": take a photo and ask about it. -->
+        <activity
+            android:name=".CameraActivity"
+            android:exported="true"
+            android:label="Alfred Camera"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:taskAffinity="com.alfred.app.camera"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".voice.WakeWordService"
             android:exported="false"
