@@ -1,5 +1,6 @@
 package com.alfred.app
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -19,6 +20,19 @@ object Watch {
         .map { it.trim().trimEnd('.') }
         .filter { it.length > 2 }
 
+    /** On while the owner has asked Alfred to remember "driving mode on". */
+    private fun driving(): Boolean = ClientHints.memories().any {
+        it.contains("driving mode", ignoreCase = true) && !it.contains("off", ignoreCase = true)
+    }
+
+    /** While driving, every new message is announced by its sender. The text is not read out. */
+    private fun drivingNotice(n: StatusBarNotification, title: String): String? {
+        val notification = n.notification
+        if (title.isEmpty() || notification.category != Notification.CATEGORY_MESSAGE) return null
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
+        return if (driving()) "New message from ${title.take(60)}" else null
+    }
+
     /** The words to say if [n] matches something watched for, else null. */
     @Synchronized
     fun check(context: Context, n: StatusBarNotification): String? {
@@ -29,7 +43,7 @@ object Watch {
         val both = "$title $text"
         val hit = phrases().firstOrNull {
             Regex("\\b" + Regex.escape(it) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(both)
-        } ?: return null
+        } ?: return drivingNotice(n, title)
         val now = System.currentTimeMillis()
         val key = "$hit|$both"
         if (now - (seen[key] ?: 0L) < 10 * 60_000) return null
@@ -45,7 +59,7 @@ object Watch {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Watch alerts", NotificationManager.IMPORTANCE_HIGH),
             )
-            val notification = android.app.Notification.Builder(context, CHANNEL)
+            val notification = Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
                 .setContentTitle(title)
                 .setContentText(text)

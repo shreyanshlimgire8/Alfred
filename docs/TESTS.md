@@ -15,5 +15,6 @@
 13. "Remember that when I say I'm leaving, open Maps." Then say "I'm leaving".
 14. Open the new "Alfred Camera" icon, photograph some text, and tap Translate or "What is this?".
 15. With notification access on, say "tell me when a message says pineapple", then have someone send that word.
+16. Say "remember driving mode on", have someone message you, then say "forget driving mode".
 
 If something fails: Settings, Task log, Copy all, and paste it into the chat.
