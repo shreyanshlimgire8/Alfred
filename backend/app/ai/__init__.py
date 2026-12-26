@@ -45,6 +45,7 @@ class HintedProvider(GeminiProvider):
                 self.models = first + [m for m in self.models if m not in first]
         else:
             self.models = hints.order(self.models, mode)
+        produced = False
         try:
             try:
                 async for event in super().stream(messages, system_prompt, tools, tool_handler):
