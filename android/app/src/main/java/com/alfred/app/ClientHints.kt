@@ -9,7 +9,11 @@ import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
+import okio.Buffer
 import java.net.URLEncoder
 import java.time.LocalDate
 import java.util.Locale
@@ -34,6 +38,7 @@ object ClientHints {
 
     fun init(context: Context) {
         prefs = context.applicationContext.getSharedPreferences("alfred_hints", Context.MODE_PRIVATE)
+        PhoneContext.init(context)
         refreshLocation(context.applicationContext)
     }
 
@@ -104,8 +109,20 @@ object ClientHints {
         if (city.isNotEmpty()) builder.header("X-Alfred-City", encoded(city))
         val memory = memories().joinToString("\n")
         if (memory.isNotEmpty()) builder.header("X-Alfred-Memory", encoded(memory))
+        if (path.endsWith("/chat")) {
+            val (phone, untrusted) = PhoneContext.forMessage(messageOf(request))
+            if (phone.isNotEmpty()) builder.header("X-Alfred-Phone", encoded(phone))
+            if (untrusted) builder.header("X-Alfred-Read-Only", "1")
+        }
         return builder.build()
     }
+
+    /** The message in a chat request, or nothing if it cannot be read. */
+    private fun messageOf(request: Request): String = runCatching {
+        val buffer = Buffer()
+        request.body?.writeTo(buffer)
+        Http.json.parseToJsonElement(buffer.readUtf8()).jsonObject["message"]?.jsonPrimitive?.contentOrNull
+    }.getOrNull().orEmpty()
 
     @SuppressLint("MissingPermission")
     fun refreshLocation(context: Context) {

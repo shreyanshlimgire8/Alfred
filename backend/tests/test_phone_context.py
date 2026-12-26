@@ -1,0 +1,36 @@
+import asyncio
+
+from app import hints
+from app.ai import HintedProvider
+from app.ai.gemini import GeminiProvider
+
+
+def _run(headers, monkeypatch):
+    seen = {}
+
+    async def fake(self, messages, system_prompt, tools=None, tool_handler=None):
+        seen.update(prompt=system_prompt, tools=tools)
+        return
+        yield
+
+    monkeypatch.setattr(GeminiProvider, "stream", fake)
+
+    async def go():
+        hints.read(headers)
+        async for _ in HintedProvider("key", "gemini-3.5-flash-lite").stream([], "base", [{"name": "call"}]):
+            pass
+
+    asyncio.run(go())
+    return seen
+
+
+def test_notifications_turn_has_no_tools(monkeypatch):
+    seen = _run({"x-alfred-phone": "Notifications%3A+hi", "x-alfred-read-only": "1"}, monkeypatch)
+    assert "Notifications: hi" in seen["prompt"]
+    assert seen["tools"] is None
+
+
+def test_calendar_turn_keeps_tools(monkeypatch):
+    seen = _run({"x-alfred-phone": "Calendar"}, monkeypatch)
+    assert "<phone_data>" in seen["prompt"]
+    assert seen["tools"]

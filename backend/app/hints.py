@@ -9,6 +9,8 @@ CITY: ContextVar[str] = ContextVar("alfred_city", default="")
 MEMORY: ContextVar[str] = ContextVar("alfred_memory", default="")
 TASKS: ContextVar[str] = ContextVar("alfred_tasks", default="")
 TOKEN: ContextVar[str] = ContextVar("alfred_token", default="")
+PHONE: ContextVar[str] = ContextVar("alfred_phone", default="")
+READ_ONLY: ContextVar[bool] = ContextVar("alfred_read_only", default=False)
 
 _PREFERRED = {
     "fast": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
@@ -26,6 +28,8 @@ def read(headers) -> None:
     city = unquote_plus(headers.get("x-alfred-city", ""))
     CITY.set(re.sub(r"[^\w ,.'-]", " ", city).strip()[:80])
     MEMORY.set(unquote_plus(headers.get("x-alfred-memory", ""))[:2000].strip())
+    PHONE.set(unquote_plus(headers.get("x-alfred-phone", ""))[:2000].strip())
+    READ_ONLY.set(headers.get("x-alfred-read-only", "") == "1")
     TASKS.set(headers.get("x-alfred-tasks", "")[:300])
     scheme, _, token = headers.get("authorization", "").partition(" ")
     TOKEN.set(token if scheme.lower() == "bearer" else "")

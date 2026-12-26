@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.alfred.app.Line
+import com.alfred.app.PhoneContextSection
 import com.alfred.app.Section
 import org.json.JSONArray
 import org.json.JSONObject
@@ -115,6 +116,7 @@ fun TaskLogSection() {
 
 @Composable
 fun DefaultAssistantSection() {
+    PhoneContextSection()
     val context = LocalContext.current
     Section("DEFAULT ASSISTANT") {
         Line("Open Alfred with the assistant gesture", "Choose Alfred as the digital assistant app") {
