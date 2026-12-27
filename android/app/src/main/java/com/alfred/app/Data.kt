@@ -366,6 +366,13 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
         clientTime: String,
         timezone: String,
     ): Flow<ChatEvent> = flow {
+        // Simple phone commands are done here, so they are instant and work without internet.
+        val instant = InstantCommands.reply(message)
+        if (instant != null) {
+            emit(ChatEvent.Delta(instant))
+            emit(ChatEvent.Done(ChatMessage(role = "assistant", content = instant)))
+            return@flow
+        }
         val s = validSession()
         val body = Http.json.encodeToString(ChatRequest(conversationId, message, clientTime, timezone))
         val request = Request.Builder()

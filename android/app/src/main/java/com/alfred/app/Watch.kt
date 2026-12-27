@@ -33,6 +33,32 @@ object Watch {
         return if (driving()) "New message from ${title.take(60)}" else null
     }
 
+    private val REMINDER = Regex(
+        "^(?:when|if|next time) (.+?) (?:messages|texts)(?: me)?[,:]? remind me (?:to |about )?(.+?)\\.?$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** The name and what to be reminded of, from a fact like "when Mum messages, remind me to ...". */
+    fun reminder(fact: String): Pair<String, String>? {
+        val (name, what) = REMINDER.find(fact.trim())?.destructured ?: return null
+        return name.lowercase().trim() to what.trim()
+    }
+
+    /** A reminder waiting for this sender, at most once an hour. */
+    private fun dueReminder(context: Context, n: StatusBarNotification, title: String): String? {
+        if (n.notification.category != Notification.CATEGORY_MESSAGE) return null
+        for ((name, what) in ClientHints.memories().mapNotNull { reminder(it) }) {
+            if (!Regex("\\b" + Regex.escape(name) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(title)) continue
+            val now = System.currentTimeMillis()
+            val key = "reminder|$name|$what"
+            if (now - (seen[key] ?: 0L) < 60 * 60_000) continue
+            seen[key] = now
+            notify(context, "Reminder about $name", what, key.hashCode())
+            return "${title.take(60)} messaged. Remember: $what"
+        }
+        return null
+    }
+
     /** The words to say if [n] matches something watched for, else null. */
     @Synchronized
     fun check(context: Context, n: StatusBarNotification): String? {
@@ -41,6 +67,7 @@ object Watch {
         val title = extras.getCharSequence("android.title")?.toString().orEmpty()
         val text = extras.getCharSequence("android.text")?.toString().orEmpty()
         val both = "$title $text"
+        dueReminder(context, n, title)?.let { return it }
         val hit = phrases().firstOrNull {
             Regex("\\b" + Regex.escape(it) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(both)
         } ?: return drivingNotice(n, title)
