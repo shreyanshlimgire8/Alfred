@@ -31,15 +31,15 @@ object InstantCommands {
     }
 
     private val SPLIT = Regex("\\s*(?:,|\\band then\\b|\\bthen\\b|\\band\\b)\\s*")
-    private val TORCH = Regex("(?:(?:turn|switch) (on|off) (?:the )?(?:torch|flashlight)|(?:torch|flashlight) (on|off))")
+    private val TORCH = Regex("(?:(?:turn|switch) (on|off) (?:the )?(?:torch|flashlight)|(?:torch|flashlight) (on|off|jalao|band karo))")
     private val VOLUME_UP = Regex("(?:volume up|(?:increase|raise) (?:the )?volume)")
     private val VOLUME_DOWN = Regex("(?:volume down|(?:decrease|lower|reduce) (?:the )?volume)")
     private val TIMER = Regex("(?:set |start )?(?:a |an )?timer (?:for |of )?(\\d{1,3}) (second|minute|hour)s?")
     private val ALARM = Regex("(?:set |wake me (?:up )?)(?:an? )?(?:alarm )?(?:for |at )(\\d{1,2})(?::(\\d{2}))? ?(am|pm)?")
-    private val OPEN = Regex("(?:open (.+)|(.+) kholo)")
+    private val OPEN = Regex("(?:open (.+)|(.+) (?:kholo|khol do|chalu karo))")
 
     private fun one(text: String): Command? {
-        TORCH.matchEntire(text)?.let { m -> return Command.Torch((m.groupValues[1] + m.groupValues[2]) == "on") }
+        TORCH.matchEntire(text)?.let { m -> return Command.Torch((m.groupValues[1] + m.groupValues[2]) in setOf("on", "jalao")) }
         if (VOLUME_UP.matches(text)) return Command.Volume(AudioManager.ADJUST_RAISE)
         if (VOLUME_DOWN.matches(text)) return Command.Volume(AudioManager.ADJUST_LOWER)
         when (text) {
@@ -91,9 +91,10 @@ object InstantCommands {
     private fun appIntent(context: Context, name: String): Intent? {
         val manager = context.packageManager
         val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val app = manager.queryIntentActivities(main, 0)
-            .firstOrNull { it.loadLabel(manager).toString().equals(name, ignoreCase = true) } ?: return null
-        return manager.getLaunchIntentForPackage(app.activityInfo.packageName)
+        val installed = manager.queryIntentActivities(main, 0)
+            .map { AppMatcher.App(it.loadLabel(manager).toString(), it.activityInfo.packageName) }
+        val app = AppMatcher.match(name, installed) ?: return null
+        return manager.getLaunchIntentForPackage(app.packageName)
     }
 
     private fun start(context: Context, intent: Intent) =

@@ -3,7 +3,7 @@
 ## judejulius/jarvis
 
 Alfred reuses code from https://github.com/judejulius/jarvis at commit 746f3a4, released under the MIT License.
-Used in: `SharedText.kt` (reading shared text and the summary and reply prompts).
+Used in: `SharedText.kt` (reading shared text and the summary and reply prompts) and `AppMatcher.kt` (finding apps by name).
 
 ```
 MIT License
