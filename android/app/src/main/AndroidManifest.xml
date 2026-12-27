@@ -94,6 +94,18 @@
             </intent-filter>
         </activity>
 
+        <!-- A quick settings button that shows or hides the floating bubble. -->
+        <service
+            android:name=".BubbleTileService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_btn_speak_now"
+            android:label="Alfred bubble"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".voice.WakeWordService"
             android:exported="false"

@@ -2,6 +2,8 @@ package com.alfred.app.voice
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +29,12 @@ class FastListener(private val context: Context) {
     }
 
     private val main = Handler(Looper.getMainLooper())
+
+    private fun online(): Boolean {
+        val network = context.getSystemService(ConnectivityManager::class.java) ?: return true
+        val active = network.getNetworkCapabilities(network.activeNetwork) ?: return false
+        return active.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
 
     /** Blocks the calling (background) thread until you finish speaking. */
     fun listen(
@@ -106,6 +114,9 @@ class FastListener(private val context: Context) {
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
             .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
             .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+
+        // Without internet, use the language pack downloaded on the phone.
+        if (!online()) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
 
         main.post {
             try {
