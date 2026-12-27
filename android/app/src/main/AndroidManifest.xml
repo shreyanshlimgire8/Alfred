@@ -80,6 +80,20 @@
             </intent-filter>
         </activity>
 
+        <!-- "Share" from another app: read aloud, summarise or draft a reply. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:label="Ask Alfred"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".voice.WakeWordService"
             android:exported="false"

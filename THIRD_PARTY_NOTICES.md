@@ -1,13 +1,11 @@
-# Third-party notices
+# Code from other projects
 
-Some of Alfred's voice code is adapted from the Jarvis project.
+## judejulius/jarvis
 
-## Jarvis
+Alfred reuses code from https://github.com/judejulius/jarvis at commit 746f3a4, released under the MIT License.
+Used in: `SharedText.kt` (reading shared text and the summary and reply prompts).
 
-Source: https://github.com/judejulius/jarvis (commit 746f3a4)
-Used in: `android/app/src/main/java/com/alfred/app/voice/SpeechPacing.kt` (speech pacing and chunking) and the
-make-on-one-thread, play-on-another design of `AlfredSpeaker.kt`.
-
+```
 MIT License
 
 Copyright (c) 2026 Mohammad Joud Julius
@@ -29,3 +27,4 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
