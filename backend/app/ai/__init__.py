@@ -28,6 +28,18 @@ MEMORY_PROMPT = (
 )
 
 
+TEXT_ONLY = (
+    " This sends typed text only. When the user asks for a voice message, voice note or audio message, do not "
+    "use this: call phone_task with the goal 'Audio message to <name>: <words to speak>'."
+)
+
+PHONE_RULES = (
+    "\nA goal may have several parts: do them in order. Once a part is finished, for example a switch already "
+    "shows the wanted state, never go back to it or toggle it again; read the steps taken and move on to the "
+    "next part."
+)
+
+
 class HintedProvider(GeminiProvider):
     """Gemini with the phone's choices applied: models per kind of work, memory, location and usage."""
 
@@ -35,6 +47,11 @@ class HintedProvider(GeminiProvider):
 
     async def stream(self, messages, system_prompt, tools=None, tool_handler=None):
         system_prompt += MEMORY_PROMPT
+        if tools:
+            tools = [
+                {**t, "description": t.get("description", "") + TEXT_ONLY} if t.get("name") == "whatsapp_message" else t
+                for t in tools
+            ]
         if hints.MEMORY.get():
             system_prompt += f"\nWhat the user asked you to remember:\n{hints.MEMORY.get()}"
         if hints.CITY.get():
@@ -96,6 +113,8 @@ class HintedProvider(GeminiProvider):
         if task == "phone" and (mode not in ("", "auto") or "can see a picture" not in system_prompt):
             system_prompt = "\n" + system_prompt
             max_tokens = max(max_tokens, 2000)
+        if task == "phone":
+            system_prompt += PHONE_RULES
         try:
             return await super().generate(parts, system_prompt, json_mode, max_tokens)
         finally:

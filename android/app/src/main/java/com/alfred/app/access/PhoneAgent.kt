@@ -78,6 +78,7 @@ class PhoneAgent(
         var unreadable = 0
         var lastKey = ""
         var repeats = 0
+        val seen = HashMap<String, Int>() // the same step on the same screen, however far apart
         val started = System.currentTimeMillis()
         for (step in 0 until maxSteps) {
             if (!stillWanted()) return AgentResult(false, "Stopped.", step)
@@ -128,6 +129,22 @@ class PhoneAgent(
                 lastKey = ""
                 repeats = 0
                 continue
+            }
+
+            // Going round in circles: leaving a screen and coming back to redo the same step.
+            if (action != AgentAction.Wait && action !is AgentAction.Scroll && action != AgentAction.Back) {
+                val times = (seen[key] ?: 0) + 1
+                seen[key] = times
+                if (times == 3) {
+                    history.add(
+                        "you already \"${action.describe()}\" twice on this screen, so that part is finished. " +
+                            "Do the next part of the goal, or say done.",
+                    )
+                    continue
+                }
+                if (times > 3) {
+                    return AgentResult(false, "I was going round in circles, so I stopped.", step)
+                }
             }
 
             onStatus(action.describe())

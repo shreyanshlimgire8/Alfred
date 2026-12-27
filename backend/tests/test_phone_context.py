@@ -55,3 +55,23 @@ def test_briefing_keeps_only_web_search(monkeypatch):
     asyncio.run(go())
     assert "daily briefing" in seen["prompt"]
     assert seen["tools"] == [{"name": "web_search"}]
+
+
+def test_whatsapp_tool_is_marked_text_only(monkeypatch):
+    seen = {}
+
+    async def fake(self, messages, system_prompt, tools=None, tool_handler=None):
+        seen.update(tools=tools)
+        return
+        yield
+
+    monkeypatch.setattr(GeminiProvider, "stream", fake)
+
+    async def go():
+        hints.read({})
+        tools = [{"name": "whatsapp_message", "description": "Send."}]
+        async for _ in HintedProvider("key", "gemini-3.5-flash-lite").stream([], "base", tools):
+            pass
+
+    asyncio.run(go())
+    assert "Audio message to" in seen["tools"][0]["description"]
