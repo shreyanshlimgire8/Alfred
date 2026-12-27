@@ -124,6 +124,7 @@ class PhoneAgent(
                     return AgentResult(false, "I got stuck after I ${action.describe()}, so I stopped.", step)
                 }
                 recovered = true
+                seen.remove(key) // the same step in a row is handled here, not as a circle
                 history.add("repeating \"${action.describe()}\" changed nothing, so pressed back; try another way")
                 screen.perform(AgentAction.Back)
                 lastKey = ""
