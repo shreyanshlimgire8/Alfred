@@ -3,11 +3,28 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from . import actions
 from .ai import ProviderError, get_provider
 from .auth import AuthedUser, current_user
 from .config import Settings, get_settings
 
 router = APIRouter()
+
+# A call or audio message carries the whole spoken text, which needs far more room than other phone goals.
+# Those two are handled by the phone itself, so the screen agent's 300 character limit does not apply.
+_SPOKEN = ("call and say to ", "audio message to ")
+_short_phone_task = actions._VALIDATORS["phone_task"]
+
+
+def _phone_task(a: dict):
+    goal = a.get("goal")
+    if isinstance(goal, str) and goal.strip().lower().startswith(_SPOKEN):
+        goal = actions._text(a, "goal", 1500, required=True)
+        return {"goal": goal}, f"Phone task: {goal}"
+    return _short_phone_task(a)
+
+
+actions._VALIDATORS["phone_task"] = _phone_task
 
 SEE_PROMPT = (
     "You are Alfred, looking at a photo the user just took. Answer their question about it briefly and "

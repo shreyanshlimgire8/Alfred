@@ -36,8 +36,23 @@ TEXT_ONLY = (
 PHONE_RULES = (
     "\nA goal may have several parts: do them in order. Once a part is finished, for example a switch already "
     "shows the wanted state, never go back to it or toggle it again; read the steps taken and move on to the "
-    "next part."
+    "next part. Think before acting: work out which screen you are on, what is still left, and the shortest "
+    "way there. If a step did not work or a setting is not where you expected, try a different route (a "
+    "search box, the profile picture, a menu) before giving up. In YouTube the theme is under the profile "
+    "picture, Settings, General, Appearance."
 )
+
+SPEAK_RULES = (
+    "\nA message to be spoken or sent for the user is written in the first person as the user, complete and "
+    "natural, with every detail they gave, using their name if you know it. Never call them 'the owner'."
+)
+
+
+def needs_thought(parts) -> bool:
+    """A goal with several parts, or a phone task that has already hit trouble."""
+    text = " ".join(p.get("text", "") for p in parts).lower()
+    trouble = ("you already", "changed nothing", "(failed")
+    return any(t in text for t in trouble) or (" and " in text.split("\n", 1)[0])
 
 
 class HintedProvider(GeminiProvider):
@@ -46,7 +61,7 @@ class HintedProvider(GeminiProvider):
     recorder: Recorder | None = None
 
     async def stream(self, messages, system_prompt, tools=None, tool_handler=None):
-        system_prompt += MEMORY_PROMPT
+        system_prompt += MEMORY_PROMPT + SPEAK_RULES
         if tools:
             tools = [
                 {**t, "description": t.get("description", "") + TEXT_ONLY} if t.get("name") == "whatsapp_message" else t
@@ -115,6 +130,10 @@ class HintedProvider(GeminiProvider):
             max_tokens = max(max_tokens, 2000)
         if task == "phone":
             system_prompt += PHONE_RULES
+            # The quick models lose their way on longer jobs, so those start with the stronger ones.
+            if mode in ("", "auto") and needs_thought(parts):
+                first = [m for m in BEST_MODELS if m in self.models]
+                self.models = first + [m for m in self.models if m not in first]
         try:
             return await super().generate(parts, system_prompt, json_mode, max_tokens)
         finally:

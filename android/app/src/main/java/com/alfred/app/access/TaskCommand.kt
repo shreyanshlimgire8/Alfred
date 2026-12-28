@@ -18,7 +18,11 @@ sealed class TaskCommand {
         private val REMEMBER = Regex("^remember:\\s*(.+)$", OPTIONS)
         private val FORGET = Regex("^forget:\\s*(.+)$", OPTIONS)
 
-        private val CALL_SAY = Regex("^call and say to ([^:]+?)\\s*:\\s*(.+)$", OPTIONS)
+        private val CALL_SAY = Regex(
+            "^(?:call and say to |(?:call|phone|ring) (?=[^:]+? and (?:tell|say)))([^:]+?)" +
+                "(?:\\s+and (?:tell|say(?: to)?)(?: him| her| them)?(?: that)?\\s*:?|\\s*:)\\s*(.+)$",
+            OPTIONS,
+        )
         private val AUDIO = Regex("^audio message to ([^:]+?)\\s*:\\s*(.+)$", OPTIONS)
 
         /** Null for an ordinary task. */

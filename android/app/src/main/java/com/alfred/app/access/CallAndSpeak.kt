@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.accessibility.AccessibilityNodeInfo
+import com.alfred.app.ClientHints
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -23,8 +24,16 @@ import java.io.File
 object CallAndSpeak {
     private val TIMER = Regex("^(\\d{1,2}:)?\\d{1,2}:\\d{2}$")
 
-    private fun words(message: String) =
-        "Hello, this is Alfred, an A I assistant, with a message from the owner of this phone. $message"
+    private val NAME = Regex("\\bname is ([\\p{L}]+)", RegexOption.IGNORE_CASE)
+
+    /** The owner's name from what they asked Alfred to remember, such as "my name is Shreyansh". */
+    private fun ownerName(): String? =
+        ClientHints.memories().firstNotNullOfOrNull { NAME.find(it)?.groupValues?.get(1) }
+
+    private fun words(message: String): String {
+        val whose = ownerName()?.let { "$it's A I assistant" } ?: "an A I assistant"
+        return "Hello, this is Alfred, $whose, with a message. $message"
+    }
 
     /** A number for [who], or null and the reason. */
     private fun number(context: Context, who: String): Pair<String?, String> {
@@ -174,7 +183,7 @@ object CallAndSpeak {
             tts.setSpeechRate(0.9f)
             val done = whenDone(tts)
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "call")
-            withTimeoutOrNull(60_000) { done.await() } == true
+            withTimeoutOrNull(120_000) { done.await() } == true
         } finally {
             runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, before, 0) }
             tts.shutdown()
@@ -188,10 +197,11 @@ object CallAndSpeak {
             ?: return AgentResult(false, "Phone control is off. Switch it on in Settings.", 0)
         val tts = engine(context) ?: return AgentResult(false, "The phone's voice is not available.", 0)
         val file = File(context.cacheDir, "alfred_message.wav")
+        file.delete()
         val made = try {
             val done = whenDone(tts)
             tts.synthesizeToFile(words(message), null, file, "file")
-            withTimeoutOrNull(30_000) { done.await() } == true
+            withTimeoutOrNull(60_000) { done.await() } == true
         } finally {
             tts.shutdown()
         }
