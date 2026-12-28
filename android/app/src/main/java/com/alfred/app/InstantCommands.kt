@@ -153,6 +153,11 @@ object InstantCommands {
 
     /** Does the commands in [message] and says what happened, or null to leave the message to the AI. */
     fun reply(message: String): String? {
+        Guide.task(message)?.let { task ->
+            val service = AlfredAccessibilityService.instance ?: return null
+            Guide.start(service, task)
+            return "Follow the highlight. Tap the banner to stop."
+        }
         val commands = parse(message) ?: return null
         val context: Context = AlfredAccessibilityService.instance ?: AlfredNotificationService.instance ?: return null
         // An app that is not installed by that name may still be something the AI understands.
