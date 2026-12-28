@@ -16,6 +16,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.alfred.app.Line
 import com.alfred.app.PhoneContextSection
 import com.alfred.app.Section
@@ -88,6 +91,7 @@ fun TaskLogSection() {
     val context = LocalContext.current
     var entries by remember { mutableStateOf(TaskLog.all(context)) }
     var openAt by remember { mutableStateOf(0L) }
+    var armedAt by remember { mutableStateOf(0L) }
     Section("TASK LOG") {
         if (entries.isEmpty()) Line("No phone tasks yet", "") {}
         entries.forEach { e ->
@@ -95,6 +99,22 @@ fun TaskLogSection() {
                 TextButton(onClick = { openAt = if (openAt == e.at) 0L else e.at }) {
                     Text(if (openAt == e.at) "Hide" else "Show")
                 }
+            }
+            // Only tasks done step by step can be replayed. Two taps, because a task may send something.
+            if (openAt == e.at && e.steps.isNotEmpty()) {
+                TextButton(
+                    onClick = {
+                        if (armedAt != e.at) {
+                            armedAt = e.at
+                        } else {
+                            armedAt = 0L
+                            CoroutineScope(Dispatchers.Main).launch {
+                                PhoneControl.runTask(context.applicationContext, e.goal)
+                            }
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                ) { Text(if (armedAt == e.at) "Tap again to run it" else "Run again") }
             }
         }
         if (entries.isNotEmpty()) {

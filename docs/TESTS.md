@@ -1,25 +1,44 @@
-# Phone tests after a build
+# Phone tests
 
-1. Ask Alfred to WhatsApp yourself "test one". It should arrive once.
-2. Settings, Task log: the WhatsApp entry shows the tick status.
-3. Ask him to WhatsApp a group "test two". It should arrive once.
-4. Ask him to turn on dark mode. Open Task log and check the steps.
-5. Settings, Default assistant: choose Alfred, then use the assistant gesture. He should start listening.
-6. Settings: switch on "Read my calendar", then ask "what's on my calendar this week?"
-7. Switch on "Read my notifications", allow access, then ask "read my notifications".
-8. "Call <a friend who knows it is a test> and say I will be late." Ask what they heard.
-9. "Send <friend> an audio message saying I will be late."
-10. "Good morning" should give a briefing.
-11. In another app, use the wake word or assistant gesture, then ask "what's on my screen?"
-12. Add a name under "Announce messages from" and have them message you.
-13. "Remember that when I say I'm leaving, open Maps." Then say "I'm leaving".
-14. Open the new "Alfred Camera" icon, photograph some text, and tap Translate or "What is this?".
-15. With notification access on, say "tell me when a message says pineapple", then have someone send that word.
-16. Say "remember driving mode on", have someone message you, then say "forget driving mode".
-17. "Every day at <two minutes from now>, tell me the weather." Wait for the notification and voice.
-18. "When I plug in the charger, read my calendar." Plug it in.
-19. "When I connect to <car name>, turn on driving mode." Allow Nearby devices for Alfred first.
-20. "Turn on screen help." Check the switch in Settings.
-21. "Every day at 20:00, summarise my notifications and draft replies."
+Install the newest APK. Turn on phone control, notification access, microphone, calendar, screen help and
+"Ask before acting". Test calls and messages only on people who know it is a test.
 
-If something fails: Settings, Task log, Copy all, and paste it into the chat.
+## Quick (start here)
+1. Type "torch on and set a timer for 2 minutes". Both should happen at once.
+2. "open insta", "open watsapp".
+3. Add the "Alfred bubble" quick settings tile. Tap it, then tap the bubble and speak.
+4. "Show me how to turn on hotspot". Follow the banner.
+5. "Turn on dark mode and play a video." It should not loop.
+
+## Voice
+6. Wake word with the app open, then closed.
+7. Assistant gesture (set Alfred as default assistant first).
+8. Download offline English (India), turn on airplane mode, wake word, "torch on".
+
+## Messages and calls
+9. WhatsApp yourself "test one". Arrives once; Task log shows the tick.
+10. WhatsApp a group "test two".
+11. "Call <name> and say I'll be late."
+12. "Send <name> a voice message saying I'll be late."
+13. "Auto chat with <name>", then "stop auto chat".
+
+## Information
+14. "What's on my calendar this week?"
+15. "Read my notifications."
+16. "Good morning."
+17. Over another app: "what's on my screen?"
+18. Alfred Camera: "What is this?", Translate, Solve.
+19. Select text in another app, Share, Ask Alfred: all three buttons.
+
+## Automation
+20. "Every day at <two minutes from now>, tell me the weather."
+21. "When I plug in my charger, read my calendar."
+22. "When I connect to <car>, turn on driving mode." Allow Nearby devices first.
+23. "Remember: when <name> messages, remind me to ask about Sunday."
+24. "Tell me when a message says pineapple."
+25. "What are my routines?", then remove one.
+
+## Task log
+26. Settings, Task log: Show, Run again, Copy all.
+
+Report failures with the number, what you said and what happened. Add Copy all if it was a phone task.
