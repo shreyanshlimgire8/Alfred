@@ -36,22 +36,24 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** The colours: deep midnight surfaces with a cool blue to violet accent. */
+/** The colours: warm charcoal with a terracotta accent. */
 object Manor {
-    val Night = Color(0xFF07080C)
-    val Panel = Color(0xFF11131B)
-    val PanelHigh = Color(0xFF191C28)
-    val Gold = Color(0xFF9DB4FF) // the accent
-    val GoldDeep = Color(0xFF1C2344)
-    val Ivory = Color(0xFFF1F3FA)
-    val IvorySoft = Color(0xFFC9CDDC)
-    val Muted = Color(0xFF7F8599)
-    val Hairline = Color(0xFF222636)
-    val Outline = Color(0xFF3A4058)
-    val Danger = Color(0xFFFF7A85)
+    val Night = Color(0xFF262624)
+    val Drawer = Color(0xFF1F1E1D)
+    val Panel = Color(0xFF30302E)
+    val PanelHigh = Color(0xFF3A3936)
+    val Bubble = Color(0xFF141413)
+    val Gold = Color(0xFFD97757) // the accent
+    val GoldDeep = Color(0xFF4A2F25)
+    val Ivory = Color(0xFFFAF9F5)
+    val IvorySoft = Color(0xFFD6D3CA)
+    val Muted = Color(0xFF9C9A92)
+    val Hairline = Color(0xFF45443F)
+    val Outline = Color(0xFF5E5C55)
+    val Danger = Color(0xFFFF8A80)
 }
 
-val AccentBrush: Brush = Brush.linearGradient(listOf(Color(0xFF6E93FF), Color(0xFFA77BFF), Color(0xFF5FDCEB)))
+val AccentBrush: Brush = Brush.linearGradient(listOf(Color(0xFFD97757), Color(0xFFE39A7F)))
 
 private val base = Typography()
 
