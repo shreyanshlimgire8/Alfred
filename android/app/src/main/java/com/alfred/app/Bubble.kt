@@ -2,7 +2,6 @@ package com.alfred.app
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -84,10 +83,7 @@ object Bubble {
                     if (event.eventTime - downAt > 700) {
                         hide(app)
                     } else {
-                        app.startActivity(
-                            Intent(app, MainActivity::class.java).setAction(Intent.ACTION_ASSIST)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
+                        Talk.start(app)
                     }
                 }
             }
