@@ -60,6 +60,12 @@ android {
     }
 }
 
+// Fonts and the icon picture are prepared before anything reads the resources.
+val fetchAssets by tasks.registering(Exec::class) {
+    commandLine("bash", rootProject.file("../scripts/fetch-assets.sh").absolutePath)
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(fetchAssets) }
+
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)

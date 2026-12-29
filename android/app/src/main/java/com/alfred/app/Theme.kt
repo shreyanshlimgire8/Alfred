@@ -1,6 +1,7 @@
 package com.alfred.app
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,46 +24,78 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** The colours: warm charcoal with a terracotta accent. */
+/** The colours, taken from the logo: black steel with a champagne light. */
 object Manor {
-    val Night = Color(0xFF262624)
-    val Drawer = Color(0xFF1F1E1D)
-    val Panel = Color(0xFF30302E)
-    val PanelHigh = Color(0xFF3A3936)
-    val Bubble = Color(0xFF141413)
-    val Gold = Color(0xFFD97757) // the accent
-    val GoldDeep = Color(0xFF4A2F25)
-    val Ivory = Color(0xFFFAF9F5)
-    val IvorySoft = Color(0xFFD6D3CA)
-    val Muted = Color(0xFF9C9A92)
-    val Hairline = Color(0xFF45443F)
-    val Outline = Color(0xFF5E5C55)
+    val Night = Color(0xFF0C0C0D)
+    val Drawer = Color(0xFF121213)
+    val Panel = Color(0xFF19191B)
+    val PanelHigh = Color(0xFF252528)
+    val Bubble = Color(0xFF222225)
+    val Gold = Color(0xFFE6CBA0) // the accent
+    val GoldDeep = Color(0xFF3A3123)
+    val Ivory = Color(0xFFF4F1EA)
+    val IvorySoft = Color(0xFFCDC9C0)
+    val Muted = Color(0xFF8E8B84)
+    val Hairline = Color(0xFF2C2C30)
+    val Outline = Color(0xFF55534E)
     val Danger = Color(0xFFFF8A80)
 }
 
-val AccentBrush: Brush = Brush.linearGradient(listOf(Color(0xFFD97757), Color(0xFFE39A7F)))
+val AccentBrush: Brush = Brush.linearGradient(listOf(Color(0xFFF3DFBB), Color(0xFFB89B6E)))
+
+/** Headlines. */
+val Serif = FontFamily(Font(R.font.instrument_serif))
+
+/** Everything else. */
+@OptIn(ExperimentalTextApi::class)
+val Sans = FontFamily(
+    listOf(400, 500, 600, 700).map {
+        Font(R.font.inter, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
+    },
+)
 
 private val base = Typography()
 
-private val AlfredTypography = base.copy(
-    displaySmall = base.displaySmall.copy(fontWeight = FontWeight.Light),
-    headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.Light),
-    titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Medium),
-    bodyLarge = base.bodyLarge.copy(lineHeight = 26.sp),
+private fun TextStyle.sans(weight: FontWeight? = null) = copy(fontFamily = Sans, fontWeight = weight ?: fontWeight)
+
+private val AlfredTypography = Typography(
+    displayLarge = base.displayLarge.copy(fontFamily = Serif),
+    displayMedium = base.displayMedium.copy(fontFamily = Serif),
+    displaySmall = base.displaySmall.copy(fontFamily = Serif),
+    headlineLarge = base.headlineLarge.copy(fontFamily = Serif),
+    headlineMedium = base.headlineMedium.copy(fontFamily = Serif),
+    headlineSmall = base.headlineSmall.copy(fontFamily = Serif),
+    titleLarge = base.titleLarge.sans(FontWeight.Medium),
+    titleMedium = base.titleMedium.sans(),
+    titleSmall = base.titleSmall.sans(),
+    bodyLarge = base.bodyLarge.sans().copy(lineHeight = 25.sp, letterSpacing = 0.sp),
+    bodyMedium = base.bodyMedium.sans().copy(letterSpacing = 0.sp),
+    bodySmall = base.bodySmall.sans(),
+    labelLarge = base.labelLarge.sans(),
+    labelMedium = base.labelMedium.sans(),
+    labelSmall = base.labelSmall.sans(),
 )
 
 /** Always dark. */
@@ -95,16 +129,42 @@ fun AlfredTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = scheme, typography = AlfredTypography, content = content)
 }
 
-/** The "A" in a gradient ring. */
+/** The logo. */
 @Composable
 fun Monogram(size: Dp, modifier: Modifier = Modifier) {
-    Box(
-        modifier.size(size).clip(CircleShape).background(AccentBrush).padding(1.5.dp)
-            .clip(CircleShape).background(Manor.Night),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("A", color = Manor.Ivory, fontWeight = FontWeight.Light, fontSize = (size.value * 0.46f).sp)
+    // The drawing has room around it for the launcher's mask, so it is scaled up here.
+    Image(
+        painterResource(R.drawable.ic_alfred_fg), contentDescription = "Alfred",
+        modifier = modifier.size(size).graphicsLayer(scaleX = 1.6f, scaleY = 1.6f),
+    )
+}
+
+/** A line icon from a path drawn on a 24 by 24 grid. */
+@Composable
+fun LineIcon(path: String, tint: Color = Manor.Ivory, size: Dp = 22.dp) {
+    val shape = remember(path) { PathParser().parsePathString(path).toPath() }
+    Canvas(Modifier.size(size)) {
+        scale(this.size.width / 24f, Offset.Zero) {
+            drawPath(shape, tint, style = Stroke(1.7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
     }
+}
+
+object Icons24 {
+    const val CAMERA = "M4 8h3l2-3h6l2 3h3v11H4z M12 10a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7"
+    const val TALK = "M4 12v0 M8 8v8 M12 4v16 M16 8v8 M20 12v0"
+    const val GUIDE = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M15.5 8.5l-2 5l-5 2l2-5z"
+    const val SUN = "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5"
+    const val GEAR = "M4 7h10 M18 7h2 M16 5a2 2 0 1 0 0 4a2 2 0 1 0 0-4 M4 17h2 M10 17h10 M8 15a2 2 0 1 0 0 4a2 2 0 1 0 0-4"
+    const val COMPOSE = "M11 5H5v14h14v-6 M17 4l3 3l-8 8H9v-3z"
+    const val SHIELD = "M12 3l8 3v6c0 5-3.5 8-8 9c-4.5-1-8-4-8-9V6z"
+    const val SPARK = "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"
+    const val PHONE = "M7 3h10v18H7z M11 18h2"
+    const val CHIP = "M7 7h10v10H7z M10 3v4 M14 3v4 M10 17v4 M14 17v4 M3 10h4 M3 14h4 M17 10h4 M17 14h4"
+    const val LIST = "M8 6h12 M8 12h12 M8 18h12 M4 6h0 M4 12h0 M4 18h0"
+    const val OUT = "M10 4H5v16h5 M15 8l4 4l-4 4 M19 12H9"
+    const val CHEVRON = "M9 5l7 7l-7 7"
+    const val BACK = "M19 12H5 M11 6l-6 6l6 6"
 }
 
 /** A round tappable area for the icons below. */

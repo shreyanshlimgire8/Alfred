@@ -3,8 +3,15 @@ package com.alfred.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 
 /** Debug builds only: the chat screen with sample data, for the emulator screenshots. */
 class PreviewActivity : ComponentActivity() {
@@ -30,7 +37,13 @@ class PreviewActivity : ComponentActivity() {
         )
         setContent {
             AlfredTheme {
-                ChatContent(view, ChatActions(), rememberDrawerState(if (screen == "drawer") DrawerValue.Open else DrawerValue.Closed))
+                if (screen == "settings") {
+                    Box(Modifier.fillMaxSize().background(Manor.Night).systemBarsPadding().padding(16.dp)) {
+                        SettingsHome("you@example.com", 2, {}, {}, {})
+                    }
+                } else {
+                    ChatContent(view, ChatActions(), rememberDrawerState(if (screen == "drawer") DrawerValue.Open else DrawerValue.Closed))
+                }
             }
         }
     }

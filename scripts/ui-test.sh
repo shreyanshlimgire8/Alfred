@@ -10,7 +10,7 @@ shot() {
   pid=$(adb shell pidof $APP | tr -d '\r')
   echo "$1: $([ -n "$pid" ] && echo running || echo NOT RUNNING)" >> shots/report.txt
 }
-for screen in welcome chat drawer; do
+for screen in welcome chat drawer settings; do
   adb shell am force-stop $APP
   adb shell am start -W -n $APP/.PreviewActivity --es screen $screen; shot "00-$screen"
 done

@@ -22,9 +22,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +68,7 @@ internal val MODELS = listOf(
 @Composable
 internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = TextStyle(brush = AccentBrush, fontSize = 13.sp, fontWeight = FontWeight.Medium))
+        Text(title, style = TextStyle(brush = AccentBrush, fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFamily = Sans))
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Manor.Panel).padding(vertical = 8.dp),
             content = content,
@@ -94,6 +95,7 @@ fun SettingsScreen(vm: AlfredViewModel, onBack: () -> Unit, onOpenVoiceLab: () -
     var handsFree by remember { mutableStateOf(HandsFree.isEnabled(ctx)) }
     var model by remember { mutableStateOf(ClientHints.model) }
     var customising by remember { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf("") }
 
     // The answers change in Android's own screens, so they are checked again every moment.
     LaunchedEffect(Unit) {
@@ -163,61 +165,125 @@ fun SettingsScreen(vm: AlfredViewModel, onBack: () -> Unit, onOpenVoiceLab: () -
         )
     }
 
+    BackHandler(enabled = page.isNotEmpty()) { page = "" }
     Column(
         Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("Back") }
-            Text("Settings", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 8.dp))
-        }
-        Section("PERMISSIONS") {
-            permissions.forEach { p ->
-                Line(p.title, p.why) {
-                    if (p.allowed) {
-                        Text("Allowed", color = Color(0xFF5FD6A0), fontSize = 13.sp)
-                    } else {
-                        TextButton(onClick = p.allow) { Text("Allow") }
+        SettingsHeader(if (page.isEmpty()) "Settings" else page) { if (page.isEmpty()) onBack() else page = "" }
+        when (page) {
+            "" -> SettingsHome(
+                email = vm.state.session?.email ?: "",
+                missing = permissions.count { !it.allowed },
+                open = { page = it },
+                voice = onOpenVoiceLab,
+                signOut = { vm.signOut() },
+            )
+            "Permissions" -> Section("ACCESS") {
+                permissions.forEach { p ->
+                    Line(p.title, p.why) {
+                        if (p.allowed) {
+                            Text("Allowed", color = Color(0xFF5FD6A0), fontSize = 13.sp)
+                        } else {
+                            TextButton(onClick = p.allow) { Text("Allow") }
+                        }
                     }
                 }
             }
-        }
-        Section("ASSISTANT") {
-            Line("Ask before acting", "Confirm calls, messages and risky steps") {
-                Switch(checked = confirm, onCheckedChange = { confirm = it; PhoneControlSettings(ctx).confirmRisky = it })
-            }
-            Line("Talk after the wake word", "Answer out loud without opening the app") {
-                Switch(checked = handsFree, onCheckedChange = { handsFree = it; HandsFree.setEnabled(ctx, it) })
-            }
-            Line("Speak replies in chat", "") {
-                Switch(checked = vm.state.speakReplies, onCheckedChange = { vm.setSpeakReplies(it) })
-            }
-            Line("About you and personality", "Alfred remembers this in every chat") {
-                TextButton(onClick = { customising = true }) { Text("Edit") }
-            }
-            Line("Wake word and voice", "") {
-                TextButton(onClick = onOpenVoiceLab) { Text("Open") }
-            }
-        }
-        Section("AI MODEL") {
-            MODELS.forEach { (id, label) ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { model = id; ClientHints.model = id }.padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = model == id, onClick = { model = id; ClientHints.model = id })
-                    Text(label, color = Manor.Ivory, fontSize = 14.sp)
+            "Your Alfred" -> Section("BEHAVIOUR") {
+                Line("Ask before acting", "Confirm calls, messages and risky steps") {
+                    Switch(checked = confirm, onCheckedChange = { confirm = it; PhoneControlSettings(ctx).confirmRisky = it })
+                }
+                Line("Talk after the wake word", "Answer out loud without opening the app") {
+                    Switch(checked = handsFree, onCheckedChange = { handsFree = it; HandsFree.setEnabled(ctx, it) })
+                }
+                Line("Speak replies in chat", "") {
+                    Switch(checked = vm.state.speakReplies, onCheckedChange = { vm.setSpeakReplies(it) })
+                }
+                Line("About you and personality", "Alfred remembers this in every chat") {
+                    TextButton(onClick = { customising = true }) { Text("Edit") }
                 }
             }
+            "Phone and privacy" -> {
+                DefaultAssistantSection()
+                Section("LOCATION") {
+                    val city = remember(tick) { ClientHints.city }
+                    Line("Your area", city.ifEmpty { "Unknown until location is allowed" }) {
+                        TextButton(onClick = { ClientHints.refreshLocation(ctx) }) { Text("Refresh") }
+                    }
+                }
+            }
+            "Models and memory" -> {
+                Section("AI MODEL") {
+                    MODELS.forEach { (id, label) ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { model = id; ClientHints.model = id }.padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = model == id, onClick = { model = id; ClientHints.model = id })
+                            Text(label, color = Manor.Ivory, fontSize = 14.sp)
+                        }
+                    }
+                }
+                MoreSettings()
+            }
+            "Task log" -> TaskLogSection()
         }
-        DefaultAssistantSection()
-        TaskLogSection()
-        MoreSettings()
-        Section("LOCATION") {
-            val city = remember(tick) { ClientHints.city }
-            Line("Your area", city.ifEmpty { "Unknown until location is allowed" }) {
-                TextButton(onClick = { ClientHints.refreshLocation(ctx) }) { Text("Refresh") }
+    }
+}
+
+@Composable
+private fun SettingsHeader(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconTap(onBack, Modifier.background(Manor.PanelHigh, CircleShape)) { LineIcon(Icons24.BACK) }
+        Text(title, fontFamily = Serif, fontSize = 30.sp, color = Manor.Ivory, modifier = Modifier.padding(start = 16.dp))
+    }
+}
+
+/** The first page: one row for each group. */
+@Composable
+internal fun SettingsHome(email: String, missing: Int, open: (String) -> Unit, voice: () -> Unit, signOut: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Manor.Panel).padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Monogram(40.dp)
+            Column(Modifier.padding(start = 16.dp)) {
+                Text("Signed in", color = Manor.Muted, fontSize = 12.sp)
+                Text(email, color = Manor.Ivory, fontSize = 15.sp, maxLines = 1)
             }
         }
+        Group {
+            Entry(Icons24.SPARK, "Your Alfred", "Personality and behaviour") { open("Your Alfred") }
+            Entry(Icons24.TALK, "Voice", "Wake word and speech", onClick = voice)
+            Entry(Icons24.CHIP, "Models and memory", "What thinks and what is remembered") { open("Models and memory") }
+        }
+        Group {
+            Entry(Icons24.SHIELD, "Permissions", if (missing == 0) "All allowed" else "$missing to allow") { open("Permissions") }
+            Entry(Icons24.PHONE, "Phone and privacy", "Calendar, notifications, assistant") { open("Phone and privacy") }
+            Entry(Icons24.LIST, "Task log", "What Alfred did on your phone") { open("Task log") }
+        }
+        Group { Entry(Icons24.OUT, "Sign out", "", Manor.Danger, signOut) }
+    }
+}
+
+@Composable
+private fun Group(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Manor.Panel), content = content)
+}
+
+@Composable
+private fun Entry(icon: String, title: String, detail: String, tint: Color = Manor.Ivory, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LineIcon(icon, if (tint == Manor.Ivory) Manor.Gold else tint)
+        Column(Modifier.weight(1f).padding(start = 18.dp)) {
+            Text(title, color = tint, fontSize = 16.sp)
+            if (detail.isNotEmpty()) Text(detail, color = Manor.Muted, fontSize = 12.sp)
+        }
+        LineIcon(Icons24.CHEVRON, Manor.Muted, 16.dp)
     }
 }

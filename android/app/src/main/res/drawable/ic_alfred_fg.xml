@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The owner's logo, redrawn as shapes so it stays sharp at every size. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="2700" android:viewportHeight="2700">
+    <group android:translateX="389" android:translateY="395">
+        <path android:pathData="M961,231 L1598,1460 L1762,1679 L1515,1587 L1262,1587 L1312,1462 L1262,1330 L1085,1332 L961,1430 L838,1332 L661,1330 L611,1462 L660,1587 L413,1587 L163,1679 L325,1460 Z"
+            android:fillColor="#363634" android:strokeColor="#B4AD9F" android:strokeWidth="14" />
+        <path android:pathData="M961,345 L1545,1470 L1640,1590 L1345,1532 L1262,1330 L661,1330 L578,1532 L283,1590 L378,1470 Z"
+            android:strokeColor="#E6CBA0" android:strokeWidth="11">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="961" android:startY="345" android:endX="961" android:endY="1590"
+                    android:startColor="#FF56575A" android:endColor="#FF161617" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M961,725 L1150,1092 L772,1092 Z"
+            android:fillColor="#050505" android:strokeColor="#E6CBA0" android:strokeWidth="18" />
+        <path android:pathData="M568,1222 L762,1088 L905,1165 L920,1062 L940,1103 L983,1103 L1003,1062 L1018,1165 L1160,1088 L1355,1222 L1245,1332 L1085,1332 L961,1430 L838,1332 L678,1332 Z"
+            android:strokeColor="#F3DFBB" android:strokeWidth="12">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="961" android:startY="1088" android:endX="961" android:endY="1430"
+                    android:startColor="#FF8C857A" android:endColor="#FF4A423A" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M735,1205 L880,1205 L961,1190 L1045,1205 L1192,1205 L1192,1232 L1045,1232 L961,1285 L880,1232 L735,1232 Z"
+            android:fillColor="#FFF2D8" />
+    </group>
+</vector>
