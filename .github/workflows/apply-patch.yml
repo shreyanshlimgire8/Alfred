@@ -1,0 +1,44 @@
+name: Apply patch
+
+# Upload a .patch file to the repository and this applies it, runs the backend tests,
+# commits the result and starts the usual builds.
+on:
+  push:
+    branches: [main]
+    paths: ["**.patch"]
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Apply the patch
+        shell: bash
+        run: |
+          shopt -s nullglob globstar
+          for p in **/*.patch; do
+            git apply --index "$p"
+            git rm -qf "$p"
+          done
+      - name: Backend tests
+        working-directory: backend
+        run: |
+          pip install -q -r requirements-dev.txt
+          pytest -q
+      - name: Commit and build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+          git add -A
+          git commit -qm "New chat design, fonts, attachments, voice notes in live voice"
+          git push -q
+          gh workflow run ci.yml --ref main
+          gh workflow run ui-test.yml --ref main
