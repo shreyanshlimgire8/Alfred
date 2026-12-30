@@ -6,6 +6,23 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,7 +76,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.LocalTime
 
 /** Everything the chat screen shows. */
@@ -90,6 +112,10 @@ class ChatActions(
     val signOut: () -> Unit = {},
     val camera: () -> Unit = {},
     val talk: () -> Unit = {},
+    val sendFile: (String, Attachment) -> Unit = { _, _ -> },
+    val stop: () -> Unit = {},
+    val redo: (Int, String) -> Unit = { _, _ -> },
+    val readAloud: (String) -> Unit = {},
 )
 
 private val NAME = Regex("\\bname is ([\\p{L}]+)", RegexOption.IGNORE_CASE)
@@ -182,6 +208,10 @@ fun ChatScreen(vm: AlfredViewModel, onOpenVoiceLab: () -> Unit, onOpenSettings: 
             signOut = { vm.signOut() },
             camera = { ctx.startActivity(Intent(ctx, CameraActivity::class.java)) },
             talk = { Talk.start(ctx) },
+            sendFile = { words, file -> vm.send(words, file) },
+            stop = { vm.stopReply() },
+            redo = { index, words -> vm.redo(index, words) },
+            readAloud = { vm.readAloud(it) },
         ),
     )
 }
@@ -191,6 +221,23 @@ fun ChatContent(view: ChatView, actions: ChatActions, drawer: DrawerState = reme
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var text by rememberSaveable { mutableStateOf("") }
+    var editing by remember(view.activeId) { mutableStateOf<Int?>(null) }
+    var file by remember { mutableStateOf<Attachment?>(null) }
+    var problem by remember { mutableStateOf("") }
+    var search by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("alfred_ui", android.content.Context.MODE_PRIVATE) }
+    var pins by remember { mutableStateOf(prefs.getStringSet("pins", emptySet()).orEmpty().toSet()) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val (picked, why) = withContext(Dispatchers.IO) { Attach.read(context, uri) }
+                file = picked
+                problem = why
+            }
+        }
+    }
+    val away by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 300 } }
     // The list is reversed (newest at the bottom, growing upward), so it stays pinned while streaming.
     LaunchedEffect(view.messages.size) { listState.scrollToItem(0) }
     fun close(then: () -> Unit) {
@@ -209,24 +256,40 @@ fun ChatContent(view: ChatView, actions: ChatActions, drawer: DrawerState = reme
                 DrawerItem("Camera", Icons24.CAMERA) { close(actions.camera) }
                 DrawerItem("Talk out loud", Icons24.TALK) { close(actions.talk) }
                 DrawerItem("Show me how", Icons24.GUIDE) { close { text = "Show me how to " } }
-                Row(Modifier.fillMaxWidth().padding(26.dp, 22.dp, 22.dp, 8.dp)) {
-                    Text("Recents", fontSize = 13.sp, color = Manor.Muted, modifier = Modifier.weight(1f))
+                SearchBox(search) { search = it }
+                Row(Modifier.fillMaxWidth().padding(26.dp, 14.dp, 22.dp, 4.dp)) {
+                    Text("Chats", fontSize = 13.sp, color = Manor.Muted, modifier = Modifier.weight(1f))
                     if (view.conversations.isNotEmpty()) {
                         Text("Clear all", fontSize = 13.sp, color = Manor.Muted, modifier = Modifier.clickable { close(actions.deleteAll) })
                     }
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                    view.conversations.forEach { c ->
-                        key(c.id) {
-                            ConversationRow(
-                                conversation = c,
-                                selected = c.id == view.activeId,
-                                onOpen = { close { actions.open(c.id) } },
-                                onRename = { actions.rename(c) },
-                                onDelete = { actions.delete(c) },
-                            )
+                    var group = ""
+                    view.conversations.filter { it.title.contains(search.trim(), ignoreCase = true) }
+                        .sortedByDescending { it.id in pins }
+                        .forEach { c ->
+                            val label = if (c.id in pins) "Pinned" else age(c.updatedAt)
+                            if (label != group) {
+                                group = label
+                                if (label.isNotEmpty()) {
+                                    Text(label, fontSize = 12.sp, color = Manor.Gold, modifier = Modifier.padding(26.dp, 12.dp, 0.dp, 2.dp))
+                                }
+                            }
+                            key(c.id) {
+                                ConversationRow(
+                                    conversation = c,
+                                    selected = c.id == view.activeId,
+                                    onOpen = { close { actions.open(c.id) } },
+                                    onRename = { actions.rename(c) },
+                                    onDelete = { actions.delete(c) },
+                                    pinned = c.id in pins,
+                                    onPin = {
+                                        pins = if (c.id in pins) pins - c.id else pins + c.id
+                                        prefs.edit().putStringSet("pins", pins).apply()
+                                    },
+                                )
+                            }
                         }
-                    }
                 }
                 Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconTap({ close(actions.settings) }, Modifier.size(52.dp).background(Manor.PanelHigh, CircleShape)) {
@@ -258,28 +321,66 @@ fun ChatContent(view: ChatView, actions: ChatActions, drawer: DrawerState = reme
             if (view.messages.isEmpty()) {
                 Welcome(view.userName, actions, { text = it }, Modifier.weight(1f).fillMaxWidth())
             } else {
-                val newestFirst = view.messages.asReversed()
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    state = listState,
-                    reverseLayout = true,
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp),
-                ) {
-                    itemsIndexed(newestFirst) { index, m ->
-                        // Only the latest reply can be asked for again.
-                        val again = newestFirst.drop(index + 1).firstOrNull { it.role == "user" }?.content
-                        MessageView(
-                            m, view.notes,
-                            retry = if (index == 0 && !view.sending && again != null) ({ actions.send(again) }) else null,
-                        )
+                val lastIndex = view.messages.lastIndex
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        state = listState,
+                        reverseLayout = true,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(22.dp),
+                    ) {
+                        itemsIndexed(view.messages.asReversed()) { reversed, m ->
+                            val index = lastIndex - reversed
+                            val asked = (index downTo 0).firstOrNull { view.messages[it].role == "user" }
+                            val question = asked?.let { view.messages[it].content.substringBefore("\n\uD83D\uDCCE") }.orEmpty()
+                            MessageView(
+                                m, view.notes, actions,
+                                latest = index == lastIndex && !view.sending,
+                                writing = index == lastIndex && view.sending,
+                                retry = if (m.role != "user" && asked != null && !view.sending) ({ actions.redo(asked, question) }) else null,
+                                edit = if (m.role == "user" && !view.sending) ({ editing = index; text = question }) else null,
+                            )
+                        }
+                    }
+                    if (away) {
+                        Box(
+                            Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).size(40.dp).clip(CircleShape)
+                                .background(Manor.PanelHigh).border(1.dp, Manor.Hairline, CircleShape)
+                                .clickable { scope.launch { listState.animateScrollToItem(0) } },
+                            contentAlignment = Alignment.Center,
+                        ) { LineIcon(Icons24.DOWN, Manor.Ivory, 20.dp) }
                     }
                 }
             }
             view.error?.let {
                 Text(it, color = Manor.Danger, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
             }
-            Composer(view, actions, text) { text = it }
+            if (problem.isNotEmpty()) {
+                Text(problem, color = Manor.Danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            }
+            editing?.let {
+                Chip("Editing your message", "Cancel") { editing = null; text = "" }
+            }
+            file?.let { Chip(it.name, "Remove") { file = null } }
+            Composer(
+                view, actions, text, { text = it },
+                hasFile = file != null,
+                pick = { kind -> problem = ""; picker.launch(kind) },
+                send = {
+                    val words = text.ifBlank { "What is in this?" }
+                    val at = editing
+                    val attached = file
+                    when {
+                        at != null -> actions.redo(at, words)
+                        attached != null -> actions.sendFile(words, attached)
+                        else -> actions.send(words)
+                    }
+                    editing = null
+                    file = null
+                    text = ""
+                },
+            )
         }
     }
 }
@@ -297,31 +398,99 @@ private fun DrawerItem(label: String, icon: String, onClick: () -> Unit) {
 }
 
 @Composable
+private fun SearchBox(value: String, onValue: (String) -> Unit) {
+    Row(
+        Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp).fillMaxWidth().clip(CircleShape)
+            .background(Manor.PanelHigh).padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LineIcon(Icons24.SEARCH, Manor.Muted, 18.dp)
+        Box(Modifier.padding(start = 10.dp)) {
+            if (value.isEmpty()) Text("Search chats", color = Manor.Muted, fontSize = 15.sp)
+            BasicTextField(
+                value, onValue, singleLine = true, cursorBrush = SolidColor(Manor.Gold),
+                textStyle = TextStyle(color = Manor.Ivory, fontSize = 15.sp, fontFamily = Sans),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/** "Today", "Yesterday", "This week" or "Earlier". */
+private fun age(updatedAt: String): String {
+    val day = runCatching {
+        OffsetDateTime.parse(updatedAt).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate()
+    }.getOrNull() ?: return ""
+    val today = LocalDate.now()
+    return when {
+        !day.isBefore(today) -> "Today"
+        day == today.minusDays(1) -> "Yesterday"
+        day.isAfter(today.minusDays(7)) -> "This week"
+        else -> "Earlier"
+    }
+}
+
+private val IDEAS = listOf(
+    "Plan my day" to "Look at my calendar and plan my day",
+    "What did I miss?" to "What did I miss? Read my notifications",
+    "Teach me something" to "Teach me something interesting in one minute",
+    "Quiz me" to "Quiz me on general knowledge, one question at a time",
+    "Help me write" to "Help me write ",
+)
+
+@Composable
 private fun Welcome(userName: String, actions: ChatActions, onText: (String) -> Unit, modifier: Modifier) {
+    val pulse by rememberInfiniteTransition(label = "glow").animateFloat(
+        0.85f, 1.15f, infiniteRepeatable(tween(2600), RepeatMode.Reverse), label = "size",
+    )
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(22.dp),
+        modifier.verticalScroll(rememberScrollState()).padding(vertical = 22.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            Modifier.size(150.dp).background(Brush.radialGradient(listOf(Color(0x33E6CBA0), Color.Transparent))),
-            contentAlignment = Alignment.Center,
-        ) { Monogram(96.dp) }
-        Spacer(Modifier.height(10.dp))
+        Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxSize().graphicsLayer { scaleX = pulse; scaleY = pulse }
+                    .background(Brush.radialGradient(listOf(Color(0x40E6CBA0), Color.Transparent))),
+            )
+            Monogram(92.dp)
+        }
         Text(
-            greeting(userName), fontFamily = Serif, fontSize = 36.sp, lineHeight = 42.sp,
-            color = Manor.Ivory, textAlign = TextAlign.Center,
+            greeting(userName), fontFamily = Serif, fontSize = 34.sp, lineHeight = 40.sp,
+            color = Manor.Ivory, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 22.dp),
         )
-        Spacer(Modifier.height(30.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile("Brief me", "Your day, in short", Icons24.SUN, Modifier.weight(1f)) { actions.send("Brief me") }
-            Tile("Look", "Ask about a photo", Icons24.CAMERA, Modifier.weight(1f), actions.camera)
+        Spacer(Modifier.height(26.dp))
+        Column(Modifier.padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Tile("Brief me", "Your day, in short", Icons24.SUN, Modifier.weight(1f)) { actions.send("Brief me") }
+                Tile("Look", "Ask about a photo", Icons24.CAMERA, Modifier.weight(1f), actions.camera)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Tile("Talk", "Hands free", Icons24.TALK, Modifier.weight(1f), actions.talk)
+                Tile("Show me", "Learn your phone", Icons24.GUIDE, Modifier.weight(1f)) { onText("Show me how to ") }
+            }
         }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile("Talk", "Hands free", Icons24.TALK, Modifier.weight(1f), actions.talk)
-            Tile("Show me", "Learn your phone", Icons24.GUIDE, Modifier.weight(1f)) { onText("Show me how to ") }
+        Row(
+            Modifier.padding(top = 18.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 22.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IDEAS.forEach { (label, words) ->
+                Suggestion(label) { if (words.endsWith(" ")) onText(words) else actions.send(words) }
+            }
         }
+    }
+}
+
+/** A small note above the input box, with one way to dismiss it. */
+@Composable
+private fun Chip(label: String, action: String, onClick: () -> Unit) {
+    Row(
+        Modifier.padding(horizontal = 14.dp).clip(RoundedCornerShape(14.dp)).background(Manor.PanelHigh)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = Manor.Ivory, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+        Text(action, color = Manor.Gold, fontSize = 13.sp, modifier = Modifier.padding(start = 14.dp).clickable(onClick = onClick))
     }
 }
 
@@ -339,40 +508,86 @@ private fun Tile(title: String, detail: String, icon: String, modifier: Modifier
 }
 
 @Composable
-private fun MessageView(m: ChatMessage, notes: Map<String, String>, retry: (() -> Unit)?) {
+private fun MessageView(
+    m: ChatMessage,
+    notes: Map<String, String>,
+    actions: ChatActions,
+    latest: Boolean,
+    writing: Boolean,
+    retry: (() -> Unit)?,
+    edit: (() -> Unit)?,
+) {
     val ctx = LocalContext.current
     val mine = m.role == "user"
+    var chosen by remember { mutableStateOf(false) }
+    val copy = {
+        ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Alfred", m.content))
+    }
     Column(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().animateContentSize(),
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (mine) {
             Box(
-                Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(20.dp)).background(Manor.Bubble)
+                Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp))
+                    .background(Manor.Bubble).clickable { chosen = !chosen }
                     .padding(horizontal = 16.dp, vertical = 11.dp),
             ) {
                 Text(m.content, color = Manor.Ivory, fontSize = 16.sp, lineHeight = 23.sp)
             }
+            if (chosen) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Act(Icons24.COPY, "Copy", copy)
+                    if (edit != null) Act(Icons24.EDIT, "Edit", edit)
+                }
+            }
         } else if (m.content.isEmpty() && m.actions.isEmpty()) {
-            Text("\u2733  Thinking\u2026", color = Manor.Gold, fontSize = 15.sp)
+            Thinking()
         } else if (m.content.isNotEmpty()) {
-            val shown = remember(m.content) { markdownText(m.content, Manor.Ivory, Manor.PanelHigh) }
-            Text(shown, color = Manor.Ivory, fontSize = 16.sp, lineHeight = 26.sp)
+            Markdown(m.content)
         }
         m.actions.forEach { a -> ActionCard(a, notes[a.id]) }
-        if (!mine && m.content.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Text(
-                    "Copy", color = Manor.Muted, fontSize = 13.sp,
-                    modifier = Modifier.clickable {
-                        ctx.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText("Alfred", m.content))
-                    },
-                )
-                if (retry != null) Text("Retry", color = Manor.Muted, fontSize = 13.sp, modifier = Modifier.clickable(onClick = retry))
+        if (!mine && m.content.isNotEmpty() && !writing) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Act(Icons24.COPY, "Copy", copy)
+                Act(Icons24.SPEAKER, "Read aloud") { actions.readAloud(m.content) }
+                Act(Icons24.SHARE, "Share") {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, m.content)
+                    ctx.startActivity(Intent.createChooser(send, "Share"))
+                }
+                if (retry != null) Act(Icons24.RETRY, "Answer again", retry)
             }
         }
+        if (!mine && latest && m.content.length > 60) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Suggestion("Shorter") { actions.send("Say that shorter") }
+                Suggestion("Explain more") { actions.send("Explain that in more detail") }
+                Suggestion("Simpler") { actions.send("Explain that more simply") }
+                Suggestion("Example") { actions.send("Give me an example") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Act(icon: String, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(36.dp).clip(CircleShape).clickable(onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { LineIcon(icon, Manor.Muted, 17.dp) }
+}
+
+/** The logo breathing while the answer is on its way. */
+@Composable
+private fun Thinking() {
+    val beat by rememberInfiniteTransition(label = "thinking").animateFloat(
+        0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "alpha",
+    )
+    Row(Modifier.graphicsLayer { alpha = beat }, verticalAlignment = Alignment.CenterVertically) {
+        Monogram(22.dp)
+        Text("Thinking\u2026", color = Manor.Gold, fontFamily = Serif, fontSize = 17.sp, modifier = Modifier.padding(start = 12.dp))
     }
 }
 
@@ -404,11 +619,20 @@ private fun ActionCard(a: ActionItem, note: String?) {
 
 /** The input card: the text on top, and underneath the add button, the model and the mic or send button. */
 @Composable
-private fun Composer(view: ChatView, actions: ChatActions, text: String, onText: (String) -> Unit) {
+private fun Composer(
+    view: ChatView,
+    actions: ChatActions,
+    text: String,
+    onText: (String) -> Unit,
+    hasFile: Boolean,
+    pick: (String) -> Unit,
+    send: () -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
     var adding by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     var model by remember { mutableStateOf(ClientHints.model) }
-    val canSend = text.isNotBlank() && !view.sending && !view.listening
+    val canSend = (text.isNotBlank() || hasFile) && !view.sending && !view.listening
     val shape = RoundedCornerShape(24.dp)
     Column(
         Modifier.fillMaxWidth().padding(10.dp).clip(shape).background(Manor.Panel)
@@ -435,6 +659,8 @@ private fun Composer(view: ChatView, actions: ChatActions, text: String, onText:
             Box {
                 IconTap({ adding = true }, Modifier.border(1.dp, Manor.Hairline, CircleShape)) { PlusIcon(Manor.IvorySoft) }
                 DropdownMenu(expanded = adding, onDismissRequest = { adding = false }) {
+                    DropdownMenuItem(text = { Text("Attach a photo") }, onClick = { adding = false; pick("image/*") })
+                    DropdownMenuItem(text = { Text("Attach a file") }, onClick = { adding = false; pick("*/*") })
                     DropdownMenuItem(text = { Text("Take a photo") }, onClick = { adding = false; actions.camera() })
                     DropdownMenuItem(text = { Text("Talk out loud") }, onClick = { adding = false; actions.talk() })
                     DropdownMenuItem(text = { Text("Show me how\u2026") }, onClick = { adding = false; onText("Show me how to ") })
@@ -455,21 +681,25 @@ private fun Composer(view: ChatView, actions: ChatActions, text: String, onText:
                     }
                 }
             }
-            val filled = canSend || view.listening
+            if (text.isBlank() && !view.sending && !view.listening) {
+                IconTap(actions.talk) { LineIcon(Icons24.TALK, Manor.Gold) }
+                Spacer(Modifier.width(4.dp))
+            }
+            val filled = canSend || view.listening || view.sending
             Box(
                 Modifier.size(44.dp).clip(CircleShape).background(if (filled) Manor.Gold else Manor.PanelHigh)
-                    .clickable(enabled = !view.sending) {
-                        if (canSend) {
-                            actions.send(text)
-                            onText("")
-                        } else {
-                            actions.mic()
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        when {
+                            view.sending -> actions.stop()
+                            canSend -> send()
+                            else -> actions.mic()
                         }
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 when {
-                    view.listening -> StopIcon(Manor.Night)
+                    view.listening || view.sending -> StopIcon(Manor.Night)
                     canSend -> SendIcon(Manor.Night)
                     else -> MicIcon(Manor.Ivory)
                 }

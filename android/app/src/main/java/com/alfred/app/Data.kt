@@ -74,7 +74,13 @@ data class ChatRequest(
     val message: String,
     @SerialName("client_time") val clientTime: String? = null,
     val timezone: String? = null,
+    val attachment: Attachment? = null,
+    @SerialName("replace_from") val replaceFrom: String? = null,
 )
+
+/** A photo or file sent with one message; [data] is base64. */
+@Serializable
+data class Attachment(val name: String, val mime: String, val data: String)
 
 @Serializable
 data class BotProfile(
@@ -359,22 +365,31 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
         call("/actions/$actionId/decision", "POST", body) { }
     }
 
+    @Volatile private var streaming: okhttp3.Call? = null
+
+    /** Cuts the reply that is arriving. */
+    fun stop() {
+        streaming?.cancel()
+    }
+
     /** Streams the reply as it is generated. */
     fun chatStream(
         conversationId: String?,
         message: String,
         clientTime: String,
         timezone: String,
+        attachment: Attachment? = null,
+        replaceFrom: String? = null,
     ): Flow<ChatEvent> = flow {
         // Simple phone commands are done here, so they are instant and work without internet.
-        val instant = InstantCommands.reply(message)
+        val instant = if (attachment == null && replaceFrom == null) InstantCommands.reply(message) else null
         if (instant != null) {
             emit(ChatEvent.Delta(instant))
             emit(ChatEvent.Done(ChatMessage(role = "assistant", content = instant)))
             return@flow
         }
         val s = validSession()
-        val body = Http.json.encodeToString(ChatRequest(conversationId, message, clientTime, timezone))
+        val body = Http.json.encodeToString(ChatRequest(conversationId, message, clientTime, timezone, attachment, replaceFrom))
         val request = Request.Builder()
             .url("${base()}/chat")
             .header("Authorization", "Bearer ${s.accessToken}")
@@ -382,7 +397,7 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
             .post(body.toRequestBody(Http.jsonMedia))
             .build()
         val response = try {
-            Http.streamClient.newCall(request).execute()
+            Http.streamClient.newCall(request).also { streaming = it }.execute()
         } catch (e: IOException) {
             throw ApiException(0, "Network problem. Check your connection and try again.")
         }

@@ -257,20 +257,54 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
 
     fun send(text: String) = sendInternal(text, viaVoice = false)
 
+    private var stopped = false
+
+    fun send(text: String, attachment: Attachment?) = sendInternal(text, viaVoice = false, attachment = attachment)
+
+    /** Stops the reply and keeps what has arrived. */
+    fun stopReply() {
+        if (!state.sending) return
+        stopped = true
+        backend.stop()
+        voice.stopSpeaking()
+    }
+
+    /** Answers again, or answers the edited [text], dropping the old exchange and all after it. */
+    fun redo(userIndex: Int, text: String) {
+        if (state.sending || text.isBlank()) return
+        val list = state.messages
+        if (userIndex !in list.indices) return
+        val id = list[userIndex].id.ifEmpty { list.getOrNull(userIndex + 1)?.id.orEmpty() }
+        state = state.copy(messages = list.take(userIndex))
+        sendInternal(text, viaVoice = false, replaceFrom = id.ifEmpty { null })
+    }
+
+    /** Reads a reply out, or stops reading. */
+    fun readAloud(text: String) {
+        if (voice.isSpeaking()) voice.stopSpeaking() else voice.speak(text)
+    }
+
     private fun updateLast(change: (ChatMessage) -> ChatMessage) {
         val list = state.messages
         if (list.isEmpty()) return
         state = state.copy(messages = list.dropLast(1) + change(list.last()))
     }
 
-    private fun sendInternal(text: String, viaVoice: Boolean) {
+    private fun sendInternal(
+        text: String,
+        viaVoice: Boolean,
+        attachment: Attachment? = null,
+        replaceFrom: String? = null,
+    ) {
         val msg = text.trim()
         if (msg.isEmpty() || state.sending) return
         voice.stopSpeaking()
+        stopped = false
+        val asked = if (attachment == null) msg else "$msg\n\uD83D\uDCCE ${attachment.name}"
         viewModelScope.launch {
             state = state.copy(
                 messages = state.messages +
-                    ChatMessage(role = "user", content = msg) +
+                    ChatMessage(role = "user", content = asked) +
                     ChatMessage(role = "assistant", content = ""),
                 sending = true,
                 error = null,
@@ -282,7 +316,7 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val zone = ZoneId.systemDefault()
                 val now = ZonedDateTime.now(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
-                backend.chatStream(state.activeId, msg, now, zone.id).collect { ev ->
+                backend.chatStream(state.activeId, msg, now, zone.id, attachment, replaceFrom).collect { ev ->
                     when (ev) {
                         is ChatEvent.Meta -> state = state.copy(activeId = ev.conversationId, title = ev.title)
                         is ChatEvent.Delta -> {
@@ -314,7 +348,7 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 state = state.copy(messages = messages, sending = false)
                 if (speakIt) voice.stopSpeaking()
-                handleError(e)
+                if (!stopped) handleError(e)
             }
         }
     }

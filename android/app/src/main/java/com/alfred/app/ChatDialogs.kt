@@ -31,6 +31,8 @@ fun ConversationRow(
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    pinned: Boolean = false,
+    onPin: () -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(
@@ -46,6 +48,7 @@ fun ConversationRow(
         Box {
             TextButton(onClick = { menuOpen = true }) { Text("...") }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(text = { Text(if (pinned) "Unpin" else "Pin") }, onClick = { menuOpen = false; onPin() })
                 DropdownMenuItem(text = { Text("Rename") }, onClick = { menuOpen = false; onRename() })
                 DropdownMenuItem(
                     text = { Text("Delete", color = MaterialTheme.colorScheme.error) },

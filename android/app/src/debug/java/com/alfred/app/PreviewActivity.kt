@@ -24,7 +24,7 @@ class PreviewActivity : ComponentActivity() {
             ChatMessage(role = "user", content = "Remind me what I have tomorrow and tell Mom I'll be late."),
             ChatMessage(
                 role = "assistant",
-                content = "Tomorrow you have **maths at 9** and football at 5. I've messaged Mom.",
+                content = "Tomorrow you have **maths at 9** and football at 5.\n\n- Pack your calculator\n- Leave by 8:30\n\nI've messaged Mom.",
                 actions = listOf(ActionItem(id = "a", name = "whatsapp_message", summary = "WhatsApp Mom: I'll be late", status = "done")),
             ),
         )
