@@ -235,7 +235,7 @@ class GeminiProvider:
         tool_handler: ToolHandler | None = None,
     ) -> AsyncIterator[TextDelta | ToolCall | Status]:
         contents: list[dict] = [
-            {"role": "model" if m.role == "assistant" else "user", "parts": [{"text": m.content}]}
+            {"role": "model" if m.role == "assistant" else "user", "parts": [{"text": m.content}, *(m.files or [])]}
             for m in messages
         ]
         models = self._models()

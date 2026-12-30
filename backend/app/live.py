@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from . import hints
 from .actions import TOOL_DECLARATIONS, validate_action
+from .ai import MEMORY_PROMPT, SPEAK_RULES
 from .auth import AuthedUser, current_user
 from .config import Settings, get_settings
 from .db import Store
@@ -26,7 +27,10 @@ transport: httpx.AsyncBaseTransport | None = None  # only set in tests
 VOICE_PROMPT = (
     "\n\nYou are in a spoken conversation. Answer briefly and naturally, in the language the user speaks. "
     "Call a tool to do something on the phone, and say it is done only after the tool's result says so. "
-    "Call each action once; never repeat a message or call unless the user asks again."
+    "Call each action once; never repeat a message or call unless the user asks again. "
+    "You can act on this phone: voice notes (whatsapp_voice_note), spoken calls (call_and_say), and anything "
+    "inside any app (phone_task, which operates the screen). Never say something is outside your abilities "
+    "when a tool could do it: use the tool."
 )
 
 
@@ -87,7 +91,7 @@ async def live_session(
     finally:
         await store.aclose()
     search = bool(settings.tavily_api_key)
-    prompt = build_system_prompt(profile, body.client_time, body.timezone, search) + VOICE_PROMPT
+    prompt = build_system_prompt(profile, body.client_time, body.timezone, search) + MEMORY_PROMPT + SPEAK_RULES + VOICE_PROMPT
     if hints.MEMORY.get():
         prompt += f"\nWhat the user asked you to remember:\n{hints.MEMORY.get()}"
     if hints.CITY.get():

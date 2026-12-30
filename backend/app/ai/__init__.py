@@ -30,7 +30,7 @@ MEMORY_PROMPT = (
 
 TEXT_ONLY = (
     " This sends typed text only. When the user asks for a voice message, voice note or audio message, do not "
-    "use this: call phone_task with the goal 'Audio message to <name>: <words to speak>'."
+    "use this: call whatsapp_voice_note, which sends an Audio message to them."
 )
 
 PHONE_RULES = (

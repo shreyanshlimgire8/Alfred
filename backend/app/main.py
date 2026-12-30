@@ -90,11 +90,19 @@ class RenameIn(BaseModel):
     title: str = Field(min_length=1, max_length=80)
 
 
+class Attachment(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    mime: str = Field(pattern=r"^(image/(jpeg|png|webp)|application/pdf|text/plain)$")
+    data: str = Field(min_length=1, max_length=4_200_000, pattern=r"^[A-Za-z0-9+/=]+$")
+
+
 class ChatRequest(BaseModel):
     conversation_id: UUID | None = None
     message: str = Field(min_length=1, max_length=8000)
     client_time: str | None = Field(default=None, max_length=40)
     timezone: str | None = Field(default=None, max_length=64)
+    attachment: Attachment | None = None
+    replace_from: UUID | None = None  # regenerate or edit: drop this exchange and everything after it
 
 
 class DecisionIn(BaseModel):
@@ -235,8 +243,18 @@ async def chat(
     received = datetime.now(dt_timezone.utc)
     store = Store(settings, user.token, user.id)
 
+    cut = None
     try:
-        if req.conversation_id:
+        if req.conversation_id and req.replace_from:
+            conv, cut, profile = await asyncio.gather(
+                store.get_conversation(req.conversation_id),
+                store.cut_point(req.conversation_id, req.replace_from),
+                store.get_profile(),
+            )
+            if not conv or not cut:
+                raise HTTPException(status_code=404, detail="Message not found")
+            history = await store.recent_messages(req.conversation_id, settings.history_limit, before=cut)
+        elif req.conversation_id:
             conv, history, profile = await asyncio.gather(
                 store.get_conversation(req.conversation_id),
                 store.recent_messages(req.conversation_id, settings.history_limit),
@@ -255,18 +273,22 @@ async def chat(
         raise
 
     return StreamingResponse(
-        _chat_events(req, settings, store, conv, history, profile, received),
+        _chat_events(req, settings, store, conv, history, profile, received, cut),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
-async def _chat_events(req, settings, store, conv, history, profile, received):
+async def _chat_events(req, settings, store, conv, history, profile, received, cut=None):
     try:
         yield sse("meta", {"conversation_id": conv["id"], "title": conv["title"]})
 
         messages = [ChatMessage(role=m["role"], content=m["content"]) for m in history]
-        messages.append(ChatMessage(role="user", content=req.message))
+        file = req.attachment
+        files = [{"inlineData": {"mimeType": file.mime, "data": file.data}}] if file else None
+        messages.append(ChatMessage(role="user", content=req.message, files=files))
+        # The file itself is not stored, only its name.
+        asked = f"{req.message}\n\U0001F4CE {file.name}" if file else req.message
 
         search_on = bool(settings.tavily_api_key)
         system_prompt = build_system_prompt(profile, req.client_time, req.timezone, search_on)
@@ -300,13 +322,15 @@ async def _chat_events(req, settings, store, conv, history, profile, received):
         # Explicit timestamps: both rows go in one insert, and ordering must stay stable.
         saved = await store.add_messages(
             [
-                {"conversation_id": conv["id"], "role": "user", "content": req.message,
+                {"conversation_id": conv["id"], "role": "user", "content": asked,
                  "created_at": received.isoformat()},
                 {"conversation_id": conv["id"], "role": "assistant", "content": reply,
                  "created_at": datetime.now(dt_timezone.utc).isoformat()},
             ]
         )
         assistant = next(m for m in saved if m["role"] == "assistant")
+        if cut:  # only now, so a failed answer keeps the old one
+            await store.delete_between(conv["id"], cut, received.isoformat())
 
         if proposals:
             rows = await store.add_actions(

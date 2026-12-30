@@ -10,6 +10,7 @@ class ProviderError(Exception):
 class ChatMessage:
     role: str  # "user" or "assistant"
     content: str
+    files: list[dict] | None = None  # Gemini inlineData parts sent along with the text
 
 
 @dataclass

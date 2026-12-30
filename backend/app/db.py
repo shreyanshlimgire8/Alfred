@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -104,12 +105,35 @@ class Store:
             "&order=created_at.asc&limit=500",
         )
 
-    async def recent_messages(self, cid: UUID, limit: int) -> list[dict]:
+    async def recent_messages(self, cid: UUID, limit: int, before: str | None = None) -> list[dict]:
+        older = f"&created_at=lt.{quote(before)}" if before else ""
         rows = await self._request(
             "GET",
-            f"/messages?conversation_id=eq.{cid}&select=role,content&order=created_at.desc&limit={int(limit)}",
+            f"/messages?conversation_id=eq.{cid}{older}&select=role,content&order=created_at.desc&limit={int(limit)}",
         )
         return list(reversed(rows))
+
+    async def cut_point(self, cid: UUID, message_id: UUID) -> str | None:
+        """When the exchange holding this message started: its question, if it is a reply."""
+        rows = await self._request(
+            "GET", f"/messages?conversation_id=eq.{cid}&id=eq.{message_id}&select=role,created_at"
+        )
+        if not rows:
+            return None
+        if rows[0]["role"] == "user":
+            return rows[0]["created_at"]
+        asked = await self._request(
+            "GET",
+            f"/messages?conversation_id=eq.{cid}&role=eq.user&created_at=lt.{quote(rows[0]['created_at'])}"
+            "&select=created_at&order=created_at.desc&limit=1",
+        )
+        return asked[0]["created_at"] if asked else rows[0]["created_at"]
+
+    async def delete_between(self, cid: UUID, start: str, end: str) -> None:
+        await self._request(
+            "DELETE",
+            f"/messages?conversation_id=eq.{cid}&created_at=gte.{quote(start)}&created_at=lt.{quote(end)}",
+        )
 
     async def add_messages(self, rows: list[dict]) -> list[dict]:
         return await self._request("POST", "/messages", json=rows, prefer="return=representation")

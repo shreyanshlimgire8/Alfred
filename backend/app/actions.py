@@ -76,6 +76,19 @@ TOOL_DECLARATIONS = [
         ["message"],
     ),
     _tool(
+        "whatsapp_voice_note",
+        "Send a spoken voice note (audio message) on WhatsApp. The phone records it in its own voice and sends "
+        "it. Write the message in the first person as the user, complete and natural.",
+        {"contact_name": _S, "message": _S},
+        ["contact_name", "message"],
+    ),
+    _tool(
+        "call_and_say",
+        "Phone someone and speak a message to them for the user once they answer.",
+        {"contact_name": _S, "message": _S},
+        ["contact_name", "message"],
+    ),
+    _tool(
         "phone_task",
         "Do anything on the phone by operating its screen like a person, in any app: tapping, typing, "
         "scrolling, searching, sending. Use it for every job inside an app (for example asking ChatGPT "
@@ -232,7 +245,26 @@ def _phone_task(a: dict):
     return {"goal": goal}, f"Phone task: {goal}"
 
 
+def _spoken(args: dict, prefix: str) -> tuple[str, str, str]:
+    """Voice notes and spoken calls run on the phone as a phone task with a fixed wording."""
+    name = _text(args, "contact_name", 60, required=True).replace(":", " ").strip()
+    message = _text(args, "message", 900, required=True)
+    return name, message, f"{prefix}{name}: {message}"
+
+
+def _voice_note(a: dict):
+    name, message, goal = _spoken(a, "Audio message to ")
+    return {"goal": goal}, f'Voice note to {name}: "{message}"'
+
+
+def _call_and_say(a: dict):
+    name, message, goal = _spoken(a, "Call and say to ")
+    return {"goal": goal}, f'Call {name} and say: "{message}"'
+
+
 _VALIDATORS = {
+    "whatsapp_voice_note": _voice_note,
+    "call_and_say": _call_and_say,
     "open_app": _open_app,
     "whatsapp_message": _whatsapp,
     "phone_task": _phone_task,
@@ -255,4 +287,6 @@ def validate_action(name: str, args) -> dict | None:
         clean, summary = fn(args)
     except (ValueError, TypeError):
         return None
+    if name in ("whatsapp_voice_note", "call_and_say"):
+        name = "phone_task"  # the phone already knows how to do these
     return {"name": name, "args": clean, "summary": summary}
