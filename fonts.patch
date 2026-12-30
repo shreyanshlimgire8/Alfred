@@ -1,0 +1,101 @@
+diff --git a/android/app/src/main/java/com/alfred/app/PhoneContext.kt b/android/app/src/main/java/com/alfred/app/PhoneContext.kt
+--- a/android/app/src/main/java/com/alfred/app/PhoneContext.kt
++++ b/android/app/src/main/java/com/alfred/app/PhoneContext.kt
+@@ -174,3 +174,8 @@ object PhoneContext {
+             service.activeNotifications.orEmpty()
+-                .filter { it.packageName != context.packageName && !it.isOngoing }
++                // Music and video players are not news.
++                .filter {
++                    it.packageName != context.packageName && !it.isOngoing &&
++                        !it.notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION) &&
++                        it.notification.category != Notification.CATEGORY_TRANSPORT
++                }
+                 .sortedByDescending { it.postTime }
+diff --git a/android/app/src/main/java/com/alfred/app/Theme.kt b/android/app/src/main/java/com/alfred/app/Theme.kt
+--- a/android/app/src/main/java/com/alfred/app/Theme.kt
++++ b/android/app/src/main/java/com/alfred/app/Theme.kt
+@@ -67,10 +67,6 @@ val AccentBrush: Brush = Brush.linearGradient(listOf(Color(0xFFF3DFBB), Color(0x
+ 
+-/** Headlines. */
+-val Serif = FontFamily(Font(R.font.instrument_serif))
+-
+-/** Everything else. */
+ @OptIn(ExperimentalTextApi::class)
+-val Sans = FontFamily(
+-    listOf(400, 500, 600, 700).map {
+-        Font(R.font.inter, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
++private fun variable(file: Int, weights: List<Int>) = FontFamily(
++    weights.map {
++        Font(file, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
+     },
+@@ -78,2 +74,8 @@ val Sans = FontFamily(
+ 
++/** Headlines and Alfred's replies: a bookish serif. */
++val Serif = variable(R.font.newsreader, listOf(400, 500, 600, 700))
++
++/** Everything else. */
++val Sans = variable(R.font.figtree, listOf(400, 500, 600, 700))
++
+ private val base = Typography()
+@@ -165,2 +167,9 @@ object Icons24 {
+     const val OUT = "M10 4H5v16h5 M15 8l4 4l-4 4 M19 12H9"
++    const val COPY = "M9 9h11v11H9z M5 15H4V4h11v1"
++    const val EDIT = "M4 20h4L19 9l-4-4L4 16z M13 7l4 4"
++    const val SPEAKER = "M4 9v6h4l5 4V5L8 9z M16 9c1.5 1.5 1.5 4.5 0 6 M18.5 6.5c3 3 3 8 0 11"
++    const val SHARE = "M12 15V4 M8 8l4-4l4 4 M5 12v8h14v-8"
++    const val RETRY = "M20 11a8 8 0 1 0-2 6 M20 5v6h-6"
++    const val SEARCH = "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M16 16l4 4"
++    const val DOWN = "M12 5v14 M6 13l6 6l6-6"
+     const val CHEVRON = "M9 5l7 7l-7 7"
+diff --git a/android/app/src/main/java/com/alfred/app/voice/LiveSession.kt b/android/app/src/main/java/com/alfred/app/voice/LiveSession.kt
+--- a/android/app/src/main/java/com/alfred/app/voice/LiveSession.kt
++++ b/android/app/src/main/java/com/alfred/app/voice/LiveSession.kt
+@@ -84,2 +84,6 @@ class LiveSession(
+ 
++    /** A phone call needs the microphone and speaker, so it is placed once the conversation has closed. */
++    @Volatile private var afterwards: Pair<String, JsonObject>? = null
++    @Volatile private var leaveBy = 0L
++
+     /**
+@@ -143,2 +147,3 @@ class LiveSession(
+             while (!ended && stillWanted() && SystemClock.elapsedRealtime() - start < MAX_MILLIS) {
++                if (leaveBy > 0 && SystemClock.elapsedRealtime() > leaveBy) leaving = true
+                 if (leaving && speaker.idle) break
+@@ -164,2 +169,6 @@ class LiveSession(
+             restoreRoute(audio, oldMode)
++            afterwards?.let { (name, args) ->
++                runCatching { runBlocking { ActionExecutor.run(context, name, args) } }
++                    .onFailure { Log.w(TAG, "The call failed", it) }
++            }
+         }
+@@ -234,4 +243,11 @@ class LiveSession(
+                 val action = checked["action"]?.jsonObject
++                val name0 = action?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
++                val args0 = action?.get("args")?.jsonObject ?: JsonObject(emptyMap())
++                val goal = args0["goal"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                 if (action == null) {
+                     checked["result"]?.jsonObject ?: buildJsonObject { put("error", "nothing to do") }
++                } else if (name0 == "call" || goal.startsWith("Call and say to ")) {
++                    afterwards = name0 to args0
++                    leaveBy = SystemClock.elapsedRealtime() + 6_000
++                    buildJsonObject { put("result", "the call starts as soon as you finish speaking; say so in a few words") }
+                 } else {
+@@ -239,7 +255,3 @@ class LiveSession(
+                     island.hide(0)
+-                    val problem = ActionExecutor.run(
+-                        context,
+-                        action["name"]?.jsonPrimitive?.contentOrNull ?: "",
+-                        action["args"]?.jsonObject ?: JsonObject(emptyMap()),
+-                    )
++                    val problem = ActionExecutor.run(context, name0, args0)
+                     island.show("ALFRED")
+diff --git a/scripts/fetch-assets.sh b/scripts/fetch-assets.sh
+--- a/scripts/fetch-assets.sh
++++ b/scripts/fetch-assets.sh
+@@ -12,4 +12,4 @@ get() {
+ }
+-get inter.ttf 'inter/Inter%5Bopsz,wght%5D.ttf' 29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031
+-get instrument_serif.ttf 'instrumentserif/InstrumentSerif-Regular.ttf' 498efd461f6ddfcb7a111bf9a565709d2085d48201d501ead960d93e84ffbb88
++get figtree.ttf 'figtree/Figtree%5Bwght%5D.ttf' 26ad3db9b31ff7dde67a91ff515d022d2f495cd506590699cf264f0bfe6fb714
++get newsreader.ttf 'newsreader/Newsreader%5Bopsz,wght%5D.ttf' 8a08d13f8a6c0d51be379a60af84f945f65369a67e509ee3c3bdcc421254d7c1
+ 
