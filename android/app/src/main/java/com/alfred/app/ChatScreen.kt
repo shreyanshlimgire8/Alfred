@@ -319,7 +319,8 @@ fun ChatContent(view: ChatView, actions: ChatActions, drawer: DrawerState = reme
                 IconTap(actions.newChat) { PlusIcon(Manor.IvorySoft) }
             }
             if (view.messages.isEmpty()) {
-                Welcome(view.userName, actions, { text = it }, Modifier.weight(1f).fillMaxWidth())
+                val name = view.userName.replaceFirstChar { it.uppercase() }
+                Home(greeting(name), actions, { text = it }, Modifier.weight(1f).fillMaxWidth())
             } else {
                 val lastIndex = view.messages.lastIndex
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -430,57 +431,6 @@ private fun age(updatedAt: String): String {
     }
 }
 
-private val IDEAS = listOf(
-    "Plan my day" to "Look at my calendar and plan my day",
-    "What did I miss?" to "What did I miss? Read my notifications",
-    "Teach me something" to "Teach me something interesting in one minute",
-    "Quiz me" to "Quiz me on general knowledge, one question at a time",
-    "Help me write" to "Help me write ",
-)
-
-@Composable
-private fun Welcome(userName: String, actions: ChatActions, onText: (String) -> Unit, modifier: Modifier) {
-    val pulse by rememberInfiniteTransition(label = "glow").animateFloat(
-        0.85f, 1.15f, infiniteRepeatable(tween(2600), RepeatMode.Reverse), label = "size",
-    )
-    Column(
-        modifier.verticalScroll(rememberScrollState()).padding(vertical = 22.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier.fillMaxSize().graphicsLayer { scaleX = pulse; scaleY = pulse }
-                    .background(Brush.radialGradient(listOf(Color(0x40E6CBA0), Color.Transparent))),
-            )
-            Monogram(92.dp)
-        }
-        Text(
-            greeting(userName), fontFamily = Serif, fontSize = 34.sp, lineHeight = 40.sp,
-            color = Manor.Ivory, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 22.dp),
-        )
-        Spacer(Modifier.height(26.dp))
-        Column(Modifier.padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Tile("Brief me", "Your day, in short", Icons24.SUN, Modifier.weight(1f)) { actions.send("Brief me") }
-                Tile("Look", "Ask about a photo", Icons24.CAMERA, Modifier.weight(1f), actions.camera)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Tile("Talk", "Hands free", Icons24.TALK, Modifier.weight(1f), actions.talk)
-                Tile("Show me", "Learn your phone", Icons24.GUIDE, Modifier.weight(1f)) { onText("Show me how to ") }
-            }
-        }
-        Row(
-            Modifier.padding(top = 18.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 22.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            IDEAS.forEach { (label, words) ->
-                Suggestion(label) { if (words.endsWith(" ")) onText(words) else actions.send(words) }
-            }
-        }
-    }
-}
-
 /** A small note above the input box, with one way to dismiss it. */
 @Composable
 private fun Chip(label: String, action: String, onClick: () -> Unit) {
@@ -491,19 +441,6 @@ private fun Chip(label: String, action: String, onClick: () -> Unit) {
     ) {
         Text(label, color = Manor.Ivory, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
         Text(action, color = Manor.Gold, fontSize = 13.sp, modifier = Modifier.padding(start = 14.dp).clickable(onClick = onClick))
-    }
-}
-
-@Composable
-private fun Tile(title: String, detail: String, icon: String, modifier: Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        modifier.clip(shape).background(Manor.Panel).border(1.dp, Manor.Hairline, shape).clickable(onClick = onClick)
-            .padding(16.dp),
-    ) {
-        LineIcon(icon, Manor.Gold)
-        Text(title, color = Manor.Ivory, fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp))
-        Text(detail, color = Manor.Muted, fontSize = 12.sp, maxLines = 1)
     }
 }
 
