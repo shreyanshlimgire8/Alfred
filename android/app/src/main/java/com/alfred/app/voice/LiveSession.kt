@@ -82,6 +82,10 @@ class LiveSession(
     @Volatile private var ready = false
     @Volatile private var leaving = false
 
+    /** A phone call needs the microphone and speaker, so it is placed once the conversation has closed. */
+    @Volatile private var afterwards: Pair<String, JsonObject>? = null
+    @Volatile private var leaveBy = 0L
+
     /**
      * Runs the conversation; blocks until it is over. Returns false if live voice could not start, so that the
      * ordinary way of listening can take over. [preroll] is the audio heard around the wake word.
@@ -141,6 +145,7 @@ class LiveSession(
             preroll.forEach { send(ws, pcm(it)) }
             val start = SystemClock.elapsedRealtime()
             while (!ended && stillWanted() && SystemClock.elapsedRealtime() - start < MAX_MILLIS) {
+                if (leaveBy > 0 && SystemClock.elapsedRealtime() > leaveBy) leaving = true
                 if (leaving && speaker.idle) break
                 if (island.interruptRequested) {
                     island.interruptRequested = false
@@ -162,6 +167,10 @@ class LiveSession(
             tools.shutdown()
             player?.release()
             restoreRoute(audio, oldMode)
+            afterwards?.let { (name, args) ->
+                runCatching { runBlocking { ActionExecutor.run(context, name, args) } }
+                    .onFailure { Log.w(TAG, "The call failed", it) }
+            }
         }
     }
 
@@ -232,16 +241,19 @@ class LiveSession(
             runBlocking {
                 val checked = api.liveTool(name, args)
                 val action = checked["action"]?.jsonObject
+                val name0 = action?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val args0 = action?.get("args")?.jsonObject ?: JsonObject(emptyMap())
+                val goal = args0["goal"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 if (action == null) {
                     checked["result"]?.jsonObject ?: buildJsonObject { put("error", "nothing to do") }
+                } else if (name0 == "call" || goal.startsWith("Call and say to ")) {
+                    afterwards = name0 to args0
+                    leaveBy = SystemClock.elapsedRealtime() + 6_000
+                    buildJsonObject { put("result", "the call starts as soon as you finish speaking; say so in a few words") }
                 } else {
                     // The sheet would be in the way of taps.
                     island.hide(0)
-                    val problem = ActionExecutor.run(
-                        context,
-                        action["name"]?.jsonPrimitive?.contentOrNull ?: "",
-                        action["args"]?.jsonObject ?: JsonObject(emptyMap()),
-                    )
+                    val problem = ActionExecutor.run(context, name0, args0)
                     island.show("ALFRED")
                     buildJsonObject { put("result", problem ?: "done") }
                 }

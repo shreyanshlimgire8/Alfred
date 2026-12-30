@@ -172,7 +172,12 @@ object PhoneContext {
             ?: return "Not available: notification access is off."
         val lines = runCatching {
             service.activeNotifications.orEmpty()
-                .filter { it.packageName != context.packageName && !it.isOngoing }
+                // Music and video players are not news.
+                .filter {
+                    it.packageName != context.packageName && !it.isOngoing &&
+                        !it.notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION) &&
+                        it.notification.category != Notification.CATEGORY_TRANSPORT
+                }
                 .sortedByDescending { it.postTime }
                 .mapNotNull { n ->
                     val extras = n.notification.extras

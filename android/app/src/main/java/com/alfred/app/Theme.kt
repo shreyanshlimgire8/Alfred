@@ -65,16 +65,18 @@ object Manor {
 
 val AccentBrush: Brush = Brush.linearGradient(listOf(Color(0xFFF3DFBB), Color(0xFFB89B6E)))
 
-/** Headlines. */
-val Serif = FontFamily(Font(R.font.instrument_serif))
-
-/** Everything else. */
 @OptIn(ExperimentalTextApi::class)
-val Sans = FontFamily(
-    listOf(400, 500, 600, 700).map {
-        Font(R.font.inter, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
+private fun variable(file: Int, weights: List<Int>) = FontFamily(
+    weights.map {
+        Font(file, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
     },
 )
+
+/** Headlines and Alfred's replies: a bookish serif. */
+val Serif = variable(R.font.newsreader, listOf(400, 500, 600, 700))
+
+/** Everything else. */
+val Sans = variable(R.font.figtree, listOf(400, 500, 600, 700))
 
 private val base = Typography()
 
@@ -163,6 +165,13 @@ object Icons24 {
     const val CHIP = "M7 7h10v10H7z M10 3v4 M14 3v4 M10 17v4 M14 17v4 M3 10h4 M3 14h4 M17 10h4 M17 14h4"
     const val LIST = "M8 6h12 M8 12h12 M8 18h12 M4 6h0 M4 12h0 M4 18h0"
     const val OUT = "M10 4H5v16h5 M15 8l4 4l-4 4 M19 12H9"
+    const val COPY = "M9 9h11v11H9z M5 15H4V4h11v1"
+    const val EDIT = "M4 20h4L19 9l-4-4L4 16z M13 7l4 4"
+    const val SPEAKER = "M4 9v6h4l5 4V5L8 9z M16 9c1.5 1.5 1.5 4.5 0 6 M18.5 6.5c3 3 3 8 0 11"
+    const val SHARE = "M12 15V4 M8 8l4-4l4 4 M5 12v8h14v-8"
+    const val RETRY = "M20 11a8 8 0 1 0-2 6 M20 5v6h-6"
+    const val SEARCH = "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M16 16l4 4"
+    const val DOWN = "M12 5v14 M6 13l6 6l6-6"
     const val CHEVRON = "M9 5l7 7l-7 7"
     const val BACK = "M19 12H5 M11 6l-6 6l6 6"
 }

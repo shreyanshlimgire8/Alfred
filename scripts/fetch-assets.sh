@@ -10,8 +10,8 @@ get() {
   [ -f "$FONTS/$1" ] || curl -fsSL -o "$FONTS/$1" "$BASE/$2"
   echo "$3  $FONTS/$1" | sha256sum -c - >/dev/null
 }
-get inter.ttf 'inter/Inter%5Bopsz,wght%5D.ttf' 29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031
-get instrument_serif.ttf 'instrumentserif/InstrumentSerif-Regular.ttf' 498efd461f6ddfcb7a111bf9a565709d2085d48201d501ead960d93e84ffbb88
+get figtree.ttf 'figtree/Figtree%5Bwght%5D.ttf' 26ad3db9b31ff7dde67a91ff515d022d2f495cd506590699cf264f0bfe6fb714
+get newsreader.ttf 'newsreader/Newsreader%5Bopsz,wght%5D.ttf' 8a08d13f8a6c0d51be379a60af84f945f65369a67e509ee3c3bdcc421254d7c1
 
 LOGO=$(ls branding/logo.png branding/logo.jpg branding/logo.jpeg 2>/dev/null | head -1)
 if [ -n "$LOGO" ]; then
