@@ -40,6 +40,7 @@ object ClientHints {
         prefs = context.applicationContext.getSharedPreferences("alfred_hints", Context.MODE_PRIVATE)
         PhoneContext.init(context)
         ChatMemory.app = context.applicationContext
+        EventWatch.schedule(context.applicationContext)
         refreshLocation(context.applicationContext)
     }
 

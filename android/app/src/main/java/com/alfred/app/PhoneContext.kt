@@ -55,6 +55,7 @@ class AlfredNotificationService : NotificationListenerService() {
     /** Says who a new message is from, only for the names the owner listed. The text is not read out. */
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val n = sbn ?: return
+        ChatCapture.take(this, n)
         Watch.check(this, n)?.let {
             announce(it, it)
             return

@@ -57,8 +57,26 @@ object MediaMemory {
     private val ATTACHED = Regex("^(.+?\\.\\w{2,5}) \\(file attached\\)", RegexOption.MULTILINE)
     private val PICTURES = setOf("jpg", "jpeg", "png")
     private val ASK = Regex(
-        "(?i)\\b(show|send|give|find|get|open|see)\\b.*\\b(photos?|pics?|pictures?|images?|videos?|documents?|docs?|pdfs?|files?|voice notes?)\\b",
+        "(?i)\\b(show|send|give|find|get|open|see|want|need|another|more|any)\\b.*\\b(photos?|pics?|pictures?|images?|videos?|documents?|docs?|pdfs?|files?|voice notes?)\\b",
     )
+    private val MORE = Regex(
+        "(?i)^\\s*(?:(?:show|send|give)(?: me)? )?(?:another|more|next)(?: (?:one|photo|pic|picture|image|video)s?)?\\W*$",
+    )
+    @Volatile private var lastAsk = ""
+    private val already = HashSet<String>()
+
+    fun isAsk(message: String) = ASK.containsMatchIn(message) || (lastAsk.isNotEmpty() && MORE.containsMatchIn(message))
+
+    /** Answers from the phone alone, or null when media is not what was asked for. */
+    fun reply(context: Context, message: String): String? {
+        val more = lastAsk.isNotEmpty() && MORE.containsMatchIn(message)
+        if (!more) already.clear()
+        val answer = search(context, if (more) lastAsk else message, already) ?: return null
+        if (!more) lastAsk = message
+        Regex("\\[\\[media:([^|\\]]+)").findAll(answer).forEach { already.add(it.groupValues[1]) }
+        return answer
+    }
+
     private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
     private val SPLIT = Regex("[^\\p{L}\\p{M}\\p{N}]+")
     private val SKIP = (
@@ -152,7 +170,8 @@ object MediaMemory {
     }.getOrElse { "Import failed: ${it.javaClass.simpleName}" }
 
     /** Answers "show me the photos..." from the phone alone, or null when that is not what was asked. */
-    fun reply(context: Context, message: String): String? = runCatching {
+    private fun search(context: Context, message: String, skip: Set<String>): String? = runCatching {
+        if (Regex("(?i)\\b(take|click|capture)\\b").containsMatchIn(message)) return null
         if (!ASK.containsMatchIn(message) || Regex("(?i)\\bto\\s+\\w+$").containsMatchIn(message.trim())) return null
         val words = message.lowercase().split(SPLIT).filter { it.isNotEmpty() }
         if (!context.getDatabasePath("memory.db").exists()) return null
@@ -186,7 +205,7 @@ object MediaMemory {
         val found = ArrayList<Pair<Int, String>>() // score, line
         rows.forEachIndexed { i, row ->
             val name = ATTACHED.find(row.third)?.groupValues?.get(1) ?: return@forEachIndexed
-            val file = files[name] ?: return@forEachIndexed
+            val file = files[name]?.takeIf { it.path !in skip } ?: return@forEachIndexed
             if (file.extension.lowercase() !in wanted) return@forEachIndexed
             if (year != null && !row.first.startsWith(year)) return@forEachIndexed
             if (month >= 0 && row.first.substring(5, 7).toInt() != month + 1) return@forEachIndexed
@@ -299,10 +318,12 @@ object MediaMemory {
 fun MediaTile(path: String, label: String) {
     val context = LocalContext.current
     val file = remember(path) { File(path) }
+    var viewing by remember(path) { mutableStateOf(false) }
+    if (viewing) MediaViewer(file) { viewing = false }
     val picture by produceState<Bitmap?>(null, path) { value = withContext(Dispatchers.IO) { MediaMemory.thumbnail(file) } }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Manor.Panel)
-            .clickable { MediaMemory.open(context, file) },
+            .clickable { viewing = true },
     ) {
         picture?.let {
             Image(

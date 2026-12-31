@@ -373,7 +373,7 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
                 error = null,
             )
             // Speak as the words arrive instead of waiting for the whole reply.
-            val speakIt = viaVoice || state.speakReplies
+            val speakIt = state.speakReplies && !MediaMemory.isAsk(msg)
             if (speakIt) voice.beginSpeech()
             val known = state.messages.map { it.id }.toSet()
             var finalText = ""

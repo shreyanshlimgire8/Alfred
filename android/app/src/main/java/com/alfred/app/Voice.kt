@@ -47,90 +47,123 @@ class Voice(
     private val phoneQueue = ArrayDeque<String>()
 
     private var heard = ""
+    private val said = StringBuilder()
+    private var wantMore = false
+    private var live = false
+    private var request: Intent? = null
+
+    private fun deliver() {
+        mainHandler.removeCallbacks(giveUp)
+        live = false
+        wantMore = false
+        val text = listOf(said.toString(), heard).filter { it.isNotBlank() }.joinToString(" ").trim()
+        said.setLength(0)
+        heard = ""
+        onListeningChanged(false)
+        if (text.isNotEmpty()) onText(text)
+    }
+
+    private val giveUp: Runnable = Runnable {
+        recognizer?.cancel()
+        deliver()
+    }
+
+    private fun keep(text: String) {
+        if (text.isNotBlank()) {
+            if (said.isNotEmpty()) said.append(' ')
+            said.append(text)
+        }
+        heard = ""
+    }
+
+    /** The phone's recogniser stops at every pause, so it is started again until the mic is tapped off. */
+    private fun again() {
+        val next = request ?: return
+        mainHandler.postDelayed({ if (wantMore) recognizer?.startListening(next) }, 120)
+    }
 
     private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
-        override fun onRmsChanged(rmsdB: Float) {}
-        override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {
-            ReplyTiming.endOfSpeech()
-        }
-        override fun onEvent(eventType: Int, params: Bundle?) {}
+        override fun onReadyForSpeech(params: Bundle?) = Unit
+        override fun onBeginningOfSpeech() = Unit
+        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onBufferReceived(buffer: ByteArray?) = Unit
+        override fun onEndOfSpeech() = Unit
+        override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
         override fun onError(error: Int) {
-            onListeningChanged(false)
-            // Words already heard are never thrown away, even if the network dropped.
-            if (heard.isNotBlank() && error != SpeechRecognizer.ERROR_CLIENT) {
-                val kept = heard
-                heard = ""
-                onText(kept)
+            if (!live) return
+            keep(heard)
+            val pause = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+            if (wantMore && pause) {
+                again()
                 return
             }
-            when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                    onProblem("Didn't catch that. Tap Mic and try again.")
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                    onProblem("Microphone permission is needed for voice.")
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                    onProblem("Speech recognition needs an internet connection right now.")
-                SpeechRecognizer.ERROR_CLIENT -> Unit
-                else -> onProblem("Speech recognition error ($error).")
+            if (said.isEmpty() && wantMore) {
+                onProblem(
+                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        "Alfred needs microphone permission to hear you."
+                    } else {
+                        "Voice recognition failed (code $error). Try again."
+                    },
+                )
             }
+            deliver()
         }
 
         override fun onResults(results: Bundle?) {
-            onListeningChanged(false)
-            ReplyTiming.textReady()
+            if (!live) return
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            heard = ""
-            if (!text.isNullOrBlank()) onText(text)
+            keep(text ?: heard)
+            if (wantMore) again() else deliver()
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
+            if (!live) return
             val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
             if (!text.isNullOrBlank()) {
                 heard = text
-                onPartialText(text)
+                onPartialText(listOf(said.toString(), text).filter { it.isNotEmpty() }.joinToString(" "))
             }
         }
     }
 
     fun startListening() {
         stopSpeaking()
-        if (!SpeechRecognizer.isRecognitionAvailable(context) && AccurateListener.available(context)) {
-            // The server's recogniser is far more accurate than the phone's own.
-            if (settings.chatVoice == "alfred") speaker.warmUp() else ensurePhoneVoice()
-            accurate.start()
-            return
-        }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            onProblem("Speech recognition is not available on this phone.")
+            if (AccurateListener.available(context)) {
+                val listener = accurate ?: AccurateListener(context, onText, onListeningChanged, onProblem, onPartialText)
+                    .also { accurate = it }
+                listener.start()
+            } else {
+                onProblem("Speech recognition isn't available on this device.")
+            }
             return
         }
-        // Get the chosen voice ready while you talk, so the reply does not wait for it.
-        if (settings.chatVoice == "alfred") speaker.warmUp() else ensurePhoneVoice()
         val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also {
             it.setRecognitionListener(listener)
             recognizer = it
         }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        val next = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            // Decide sooner that you have finished talking (the usual wait is about two seconds).
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
         }
+        request = next
+        said.setLength(0)
         heard = ""
+        wantMore = true
+        live = true
         onListeningChanged(true)
-        r.startListening(intent)
+        r.startListening(next)
     }
 
     fun stopListening() {
-        accurate.stop()
+        accurate?.stop()
+        if (!live) return
+        wantMore = false
         recognizer?.stopListening()
+        mainHandler.postDelayed(giveUp, 1500)
     }
 
     // ---- speaking, piece by piece while the reply is still arriving ----
