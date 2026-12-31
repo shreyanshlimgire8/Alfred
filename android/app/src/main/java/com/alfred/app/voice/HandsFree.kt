@@ -262,6 +262,7 @@ class HandsFree(private val context: Context) {
                                 }
                             }
                         }
+                        is ChatEvent.Thought -> Unit
                         is ChatEvent.Action -> actions.add(ev.item)
                         is ChatEvent.Done -> full = ev.message.content
                         is ChatEvent.Failure -> throw ApiException(500, ev.detail)
