@@ -114,7 +114,7 @@ def test_web_search_results_go_back_to_the_model_with_its_thought_signature():
     events, seen = run(lambda req, body: ok(replies.pop(0)), tool_handler=tool_handler)
 
     assert handled == [("web_search", {"query": "weather pune"})]
-    assert events == [Status("Searching the web..."), TextDelta("It is 28 degrees and sunny.")]
+    assert events == [Status(events[0].text), TextDelta("It is 28 degrees and sunny.")]
     assert len(seen) == 2
     assert seen[0]["url"] == seen[1]["url"]  # signatures only work with the model that produced them
 

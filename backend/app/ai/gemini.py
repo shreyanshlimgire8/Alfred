@@ -273,7 +273,8 @@ class GeminiProvider:
                 responses = []
                 for name, args in calls:
                     if tool_handler and name in SERVER_TOOLS:
-                        yield Status("Searching the web...")
+                        query = str(args.get("query", "")).strip()[:80]
+                        yield Status(f"Searching the web for: {query}" if query else "Searching the web...")
                         try:
                             result = await tool_handler(name, args)
                         except Exception:

@@ -313,6 +313,8 @@ async def _chat_events(req, settings, store, conv, history, profile, received, c
         # The file itself is not stored, only its name.
         asked = f"{req.message}\n\U0001F4CE {file.name}" if file else req.message
 
+        if file:
+            yield sse("status", {"text": f"Reading {file.name}"})
         search_on = bool(settings.tavily_api_key)
         system_prompt = build_system_prompt(profile, req.client_time, req.timezone, search_on)
         tools = TOOL_DECLARATIONS + ([WEB_SEARCH_DECLARATION] if search_on else [])

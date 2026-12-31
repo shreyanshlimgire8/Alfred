@@ -411,11 +411,21 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
             .header("Accept", "text/event-stream")
             .post(body.toRequestBody(Http.jsonMedia))
             .build()
-        val response = try {
-            Http.streamClient.newCall(request).also { streaming = it }.execute()
-        } catch (e: IOException) {
-            throw ApiException(0, "Network problem. Check your connection and try again.")
+        // Switching between mobile networks leaves a few seconds with none: wait and send then.
+        var opened: okhttp3.Response? = null
+        var attempt = 0
+        while (opened == null) {
+            try {
+                opened = Http.streamClient.newCall(request).also { streaming = it }.execute()
+            } catch (e: IOException) {
+                // Only retried when it never left the phone, so nothing is ever done twice.
+                val neverSent = e is java.net.UnknownHostException || e is java.net.ConnectException
+                if (!neverSent) throw ApiException(0, "Network problem. Check your connection and try again.")
+                if (++attempt > 10) throw ApiException(-1, "No network. Your message was not sent.")
+                kotlinx.coroutines.delay(1500)
+            }
         }
+        val response = opened!!
         response.use { r ->
             if (!r.isSuccessful) throw ApiException(r.code, detail(r.body?.string() ?: ""))
             val source = r.body?.source() ?: throw ApiException(0, "Empty response from server")

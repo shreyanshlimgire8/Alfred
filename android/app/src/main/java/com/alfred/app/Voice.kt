@@ -32,7 +32,7 @@ class Voice(
     private val onProblem: (String) -> Unit,
 ) {
     private var recognizer: SpeechRecognizer? = null
-    private val accurate = AccurateListener(context, onText, onListeningChanged, onProblem)
+    private val accurate = AccurateListener(context, onText, onListeningChanged, onProblem, onPartialText)
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val speaker = AlfredSpeaker.get(context)

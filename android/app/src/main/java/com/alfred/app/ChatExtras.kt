@@ -42,7 +42,7 @@ fun Thoughts(text: String, live: Boolean) {
         Text(title + if (open) "  \u25b4" else "  \u25be", color = Manor.Gold, fontSize = 13.sp)
         val shown = when {
             open -> text.trim()
-            live -> text.trim().lines().filter { it.isNotBlank() }.takeLast(3).joinToString("\n")
+            live -> text.trim().lines().filter { it.isNotBlank() }.takeLast(8).joinToString("\n")
             else -> ""
         }
         if (shown.isNotEmpty()) {
