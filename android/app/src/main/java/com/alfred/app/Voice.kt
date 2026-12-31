@@ -46,6 +46,8 @@ class Voice(
     private var utteranceCounter = 0
     private val phoneQueue = ArrayDeque<String>()
 
+    private var heard = ""
+
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {}
         override fun onBeginningOfSpeech() {}
@@ -58,6 +60,13 @@ class Voice(
 
         override fun onError(error: Int) {
             onListeningChanged(false)
+            // Words already heard are never thrown away, even if the network dropped.
+            if (heard.isNotBlank() && error != SpeechRecognizer.ERROR_CLIENT) {
+                val kept = heard
+                heard = ""
+                onText(kept)
+                return
+            }
             when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                     onProblem("Didn't catch that. Tap Mic and try again.")
@@ -74,18 +83,22 @@ class Voice(
             onListeningChanged(false)
             ReplyTiming.textReady()
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+            heard = ""
             if (!text.isNullOrBlank()) onText(text)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
             val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (!text.isNullOrBlank()) onPartialText(text)
+            if (!text.isNullOrBlank()) {
+                heard = text
+                onPartialText(text)
+            }
         }
     }
 
     fun startListening() {
         stopSpeaking()
-        if (AccurateListener.available(context)) {
+        if (!SpeechRecognizer.isRecognitionAvailable(context) && AccurateListener.available(context)) {
             // The server's recogniser is far more accurate than the phone's own.
             if (settings.chatVoice == "alfred") speaker.warmUp() else ensurePhoneVoice()
             accurate.start()
@@ -104,11 +117,13 @@ class Voice(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             // Decide sooner that you have finished talking (the usual wait is about two seconds).
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
         }
+        heard = ""
         onListeningChanged(true)
         r.startListening(intent)
     }

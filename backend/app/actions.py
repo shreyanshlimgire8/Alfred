@@ -89,6 +89,14 @@ TOOL_DECLARATIONS = [
         ["contact_name", "message"],
     ),
     _tool(
+        "open_in_app",
+        "Open an app straight at what the user wants. app is one of youtube, youtube_music, spotify, google, maps, "
+        "photos, drive, play_store, amazon, flipkart, instagram (search for query), gmail (a new email with query "
+        "as its text) or keep (a new note). Use this before operating the screen.",
+        {"app": _S, "query": _S},
+        ["app", "query"],
+    ),
+    _tool(
         "phone_task",
         "Do anything on the phone by operating its screen like a person, in any app: tapping, typing, "
         "scrolling, searching, sending. Use it for every job inside an app (for example asking ChatGPT "
@@ -262,7 +270,20 @@ def _call_and_say(a: dict):
     return {"goal": goal}, f'Call {name} and say: "{message}"'
 
 
+_APPS = ("youtube", "youtube_music", "spotify", "google", "maps", "photos", "drive", "play_store", "amazon",
+         "flipkart", "instagram", "gmail", "keep")
+
+
+def _open_in_app(a: dict):
+    app = _text(a, "app", 30, required=True).lower().replace(" ", "_")
+    query = _text(a, "query", 500, required=True)
+    if app not in _APPS:
+        raise ValueError("unknown app")
+    return {"app": app, "query": query}, f"{app.replace('_', ' ').title()}: {query}"
+
+
 _VALIDATORS = {
+    "open_in_app": _open_in_app,
     "whatsapp_voice_note": _voice_note,
     "call_and_say": _call_and_say,
     "open_app": _open_app,

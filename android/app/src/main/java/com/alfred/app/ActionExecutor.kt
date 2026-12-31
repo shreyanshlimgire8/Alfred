@@ -81,7 +81,30 @@ object ActionExecutor {
             Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(it)))
         }
         "add_calendar_event" -> calendarIntent(args)
+        "open_in_app" -> appIntent(args)
         else -> null
+    }
+
+    private fun appIntent(args: JsonObject): Intent? {
+        val words = args.str("query") ?: return null
+        val q = Uri.encode(words)
+        fun note(pkg: String) = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, words).setPackage(pkg)
+        val url = when (args.str("app")) {
+            "youtube" -> "https://www.youtube.com/results?search_query=$q"
+            "youtube_music" -> "https://music.youtube.com/search?q=$q"
+            "spotify" -> "spotify:search:$q"
+            "maps" -> "geo:0,0?q=$q"
+            "photos" -> "https://photos.google.com/search/$q"
+            "drive" -> "https://drive.google.com/drive/search?q=$q"
+            "play_store" -> "market://search?q=$q"
+            "amazon" -> "https://www.amazon.in/s?k=$q"
+            "flipkart" -> "https://www.flipkart.com/search?q=$q"
+            "instagram" -> "https://www.instagram.com/explore/search/keyword/?q=$q"
+            "gmail" -> return Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:?body=$q"))
+            "keep" -> return note("com.google.android.keep")
+            else -> "https://www.google.com/search?q=$q"
+        }
+        return Intent(Intent.ACTION_VIEW, Uri.parse(url))
     }
 
     private fun calendarIntent(args: JsonObject): Intent? {

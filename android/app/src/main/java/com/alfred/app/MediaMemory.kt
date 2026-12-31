@@ -39,7 +39,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -64,6 +67,16 @@ object MediaMemory {
             "chat whatsapp he him his she her we us some all any that this please bro sent shared personal"
         ).split(" ").toSet()
 
+    private val SAME = mapOf(
+        "glasse" to listOf("glasses", "spectacle", "eyeglass", "eyewear"),
+        "spec" to listOf("glasses", "spectacle", "eyeglass"),
+        "spectacle" to listOf("glasses", "spectacle", "eyeglass"),
+        "cake" to listOf("cake"),
+        "bday" to listOf("birthday", "cake", "bday"),
+        "birthday" to listOf("birthday", "cake", "bday"),
+        "car" to listOf("car", "vehicle"),
+    )
+
     private fun chatName(file: String) =
         file.substringBeforeLast('.').replace(Regex("(?i)^whatsapp chat (with|-) *"), "").trim().ifEmpty { "chat" }
 
@@ -74,14 +87,14 @@ object MediaMemory {
         val path = context.getDatabasePath("memory.db")
         if (!path.exists()) return null
         return SQLiteDatabase.openDatabase(path.path, null, SQLiteDatabase.OPEN_READWRITE).use {
-            it.execSQL("CREATE TABLE IF NOT EXISTS media (chat TEXT, name TEXT, note TEXT, PRIMARY KEY (chat, name))")
+            it.execSQL("CREATE TABLE IF NOT EXISTS media2 (chat TEXT, name TEXT, note TEXT, PRIMARY KEY (chat, name))")
             use(it)
         }
     }
 
     fun notes(context: Context, chat: String): Map<String, String> = db(context) { db ->
         val out = HashMap<String, String>()
-        db.rawQuery("SELECT name, note FROM media WHERE chat = ?", arrayOf(chat)).use {
+        db.rawQuery("SELECT name, note FROM media2 WHERE chat = ?", arrayOf(chat)).use {
             while (it.moveToNext()) out[it.getString(0)] = it.getString(1)
         }
         out
@@ -94,7 +107,7 @@ object MediaMemory {
 
     fun forget(context: Context, chat: String) {
         folder(context, chat).deleteRecursively()
-        db(context) { it.delete("media", "chat = ?", arrayOf(chat)) }
+        db(context) { it.delete("media2", "chat = ?", arrayOf(chat)) }
     }
 
     private fun displayName(context: Context, uri: Uri): String {
@@ -168,6 +181,8 @@ object MediaMemory {
             }
         }
         val notes = notes(context, chat.name)
+        val generic = setOf("guy", "man", "boy", "girl", "woman", "person", "people", "someone", "wearing", "who", "has")
+        val strong = terms.filter { it !in generic }.ifEmpty { terms }
         val found = ArrayList<Pair<Int, String>>() // score, line
         rows.forEachIndexed { i, row ->
             val name = ATTACHED.find(row.third)?.groupValues?.get(1) ?: return@forEachIndexed
@@ -175,17 +190,28 @@ object MediaMemory {
             if (file.extension.lowercase() !in wanted) return@forEachIndexed
             if (year != null && !row.first.startsWith(year)) return@forEachIndexed
             if (month >= 0 && row.first.substring(5, 7).toInt() != month + 1) return@forEachIndexed
-            val around = (rows.subList(maxOf(0, i - 3), minOf(rows.size, i + 4)).joinToString(" ") { it.third } +
-                " " + notes[name].orEmpty() + " " + name).lowercase()
-            val score = terms.count { it in around } + if (terms.any { it in notes[name].orEmpty().lowercase() }) 3 else 0
+            val note = notes[name].orEmpty().lowercase()
+            val talk = (rows.subList(maxOf(0, i - 2), minOf(rows.size, i + 3)).joinToString(" ") { it.third } + " " + name)
+                .lowercase()
+            val score = strong.sumOf { term ->
+                val forms = SAME[term.removeSuffix("s")] ?: listOf(term.removeSuffix("s"))
+                (if (forms.any { it in note }) 10 else 0) + (if (forms.any { it in talk }) 1 else 0)
+            }
             found.add(score to "[[media:${file.path}|${row.first.take(10)}, ${row.second}]]")
         }
         if (found.isEmpty()) return "I found none of those in your chat with ${chat.name}."
-        val matched = if (terms.isEmpty()) found else found.filter { it.first > 0 }
-        val shown = matched.ifEmpty { found }.reversed().sortedByDescending { it.first }.take(10)
+        val pictures = wanted == PICTURES
+        val seen = if (pictures) pictures(context, chat.name).count { it.name in notes } else 0
+        val total = if (pictures) pictures(context, chat.name).size else 0
+        val partly = if (pictures && seen < total) " Only $seen of $total photos are analysed so far (Menu, Memory)." else ""
+        val matched = if (strong.isEmpty()) found else found.filter { it.first > 0 }
+        if (matched.isEmpty()) return "No photo or file matches \"${strong.joinToString(" ")}\".$partly"
+        val exact = matched.filter { it.first >= 10 }
+        val shown = exact.ifEmpty { matched }.reversed().sortedByDescending { it.first }.take(10)
         val head = when {
-            matched.isEmpty() -> "Nothing matched those words. These are the latest from ${chat.name}:"
-            else -> "${shown.size} of ${matched.size} from ${chat.name}:"
+            strong.isEmpty() -> "Latest ${shown.size} of ${matched.size} from ${chat.name}:"
+            exact.isNotEmpty() -> "${shown.size} of ${exact.size} that show it, from ${chat.name}:$partly"
+            else -> "None show it as far as I have analysed; these were sent while you talked about it:$partly"
         }
         head + "\n" + shown.joinToString("\n") { it.second }
     }.getOrNull()
@@ -202,8 +228,8 @@ object MediaMemory {
         folder(context, chat).listFiles()?.filter { it.extension.lowercase() in PICTURES }.orEmpty()
             .sortedByDescending { it.name }
 
-    /** Describes one picture with the AI and saves the words. Throws when the server says no. */
-    suspend fun describe(context: Context, chat: String, file: File) = withContext(Dispatchers.IO) {
+    /** Describes a few pictures in one request and saves the words. Throws when the server says no. */
+    suspend fun describe(context: Context, chat: String, files: List<File>) = withContext(Dispatchers.IO) {
         val store = SessionStore(context)
         val server = store.loadServer() ?: error("No server is set up.")
         var session = store.load() ?: error("Sign in first.")
@@ -211,36 +237,39 @@ object MediaMemory {
             session = AuthRepository(store).refresh(session)
             store.save(session)
         }
-        val picture = small(file, 1024)
-        if (picture == null) {
-            save(context, chat, file.name, "a picture that would not open")
-            return@withContext
+        val ready = ArrayList<File>()
+        val encoded = ArrayList<String>()
+        for (file in files) {
+            val picture = small(file, 768)
+            if (picture == null) {
+                save(context, chat, file.name, "a picture that would not open")
+                continue
+            }
+            val bytes = ByteArrayOutputStream()
+            picture.compress(Bitmap.CompressFormat.JPEG, 70, bytes)
+            ready.add(file)
+            encoded.add(Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
         }
-        val bytes = ByteArrayOutputStream()
-        picture.compress(Bitmap.CompressFormat.JPEG, 75, bytes)
-        val body = buildJsonObject {
-            put(
-                "question",
-                "Describe this picture in at most 40 words so it can be found later: what is happening, place, " +
-                    "objects, occasion and any readable text. Do not name anyone.",
-            )
-            put("image", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
-        }.toString()
-        val request = Request.Builder().url(server.backendUrl + "/see")
+        if (ready.isEmpty()) return@withContext
+        val body = buildJsonObject { put("images", JsonArray(encoded.map { JsonPrimitive(it) })) }.toString()
+        val request = Request.Builder().url(server.backendUrl + "/see/batch")
             .header("Authorization", "Bearer ${session.accessToken}")
             .post(body.toRequestBody(Http.jsonMedia)).build()
         Http.streamClient.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) error("The AI is busy or out of free quota (${response.code}).")
-            val answer = Http.json.parseToJsonElement(text).jsonObject.getValue("answer").jsonPrimitive.content
-            save(context, chat, file.name, ChatParser.redact(answer.replace("\n", " ")).take(300))
+            val notes = Http.json.parseToJsonElement(text).jsonObject.getValue("notes").jsonArray
+            ready.forEachIndexed { i, file ->
+                val note = notes.getOrNull(i)?.jsonPrimitive?.content.orEmpty()
+                if (note.isNotBlank()) save(context, chat, file.name, ChatParser.redact(note).take(400))
+            }
         }
     }
 
     private fun save(context: Context, chat: String, name: String, note: String) {
         db(context) {
             it.insertWithOnConflict(
-                "media", null,
+                "media2", null,
                 ContentValues().apply {
                     put("chat", chat)
                     put("name", name)
@@ -322,10 +351,10 @@ fun MediaButtons(chat: String) {
                         val notes = MediaMemory.notes(context, chat)
                         MediaMemory.pictures(context, chat).filter { it.name !in notes }
                     }
-                    for (file in waiting.take(50)) {
-                        MediaMemory.describe(context, chat, file)
-                        done++
-                        delay(4_500) // stays under the free per-minute limit
+                    for (group in waiting.chunked(6)) {
+                        MediaMemory.describe(context, chat, group)
+                        done += group.size
+                        delay(6_000) // stays under the free per-minute limit
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
