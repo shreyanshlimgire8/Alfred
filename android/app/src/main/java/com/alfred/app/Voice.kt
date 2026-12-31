@@ -132,9 +132,7 @@ class Voice(
         stopSpeaking()
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             if (AccurateListener.available(context)) {
-                val listener = accurate ?: AccurateListener(context, onText, onListeningChanged, onProblem, onPartialText)
-                    .also { accurate = it }
-                listener.start()
+                accurate.start()
             } else {
                 onProblem("Speech recognition isn't available on this device.")
             }
@@ -159,7 +157,7 @@ class Voice(
     }
 
     fun stopListening() {
-        accurate?.stop()
+        accurate.stop()
         if (!live) return
         wantMore = false
         recognizer?.stopListening()

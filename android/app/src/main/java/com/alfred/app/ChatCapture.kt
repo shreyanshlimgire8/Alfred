@@ -26,7 +26,7 @@ object ChatCapture {
             if (!path.exists()) return
             SQLiteDatabase.openDatabase(path.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
                 val last = db.rawQuery(
-                    "SELECT body FROM msg WHERE chat = ? ORDER BY rowid DESC LIMIT 1", arrayOf(title),
+                    "SELECT body FROM msg WHERE chat = ? ORDER BY rowid DESC LIMIT 1", arrayOf(ChatStore.chatFor(context, title)),
                 ).use { if (it.moveToFirst()) it.getString(0) else null }
                 // No rows means the chat was never imported; the same words again is a repeated notification.
                 val body = ChatParser.redact(text)
@@ -34,7 +34,7 @@ object ChatCapture {
                 db.insert(
                     "msg", null,
                     ContentValues().apply {
-                        put("chat", title)
+                        put("chat", ChatStore.chatFor(context, title))
                         put("sender", title)
                         put("at", SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(sbn.postTime)))
                         put("body", body)

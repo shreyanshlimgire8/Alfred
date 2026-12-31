@@ -89,6 +89,13 @@ TOOL_DECLARATIONS = [
         ["contact_name", "message"],
     ),
     _tool(
+        "remember",
+        "Save a lasting fact about the user or the people in their life. Call it by yourself whenever they state one "
+        "(who someone is to them, a preference, a date, a goal), without being asked. Write a full sentence.",
+        {"fact": _S},
+        ["fact"],
+    ),
+    _tool(
         "open_in_app",
         "Open an app straight at what the user wants. app is one of youtube, youtube_music, spotify, google, maps, "
         "photos, drive, play_store, amazon, flipkart, instagram (search for query), gmail (a new email with query "
@@ -282,7 +289,13 @@ def _open_in_app(a: dict):
     return {"app": app, "query": query}, f"{app.replace('_', ' ').title()}: {query}"
 
 
+def _remember(a: dict):
+    fact = _text(a, "fact", 200, required=True)
+    return {"goal": f"Remember: {fact}"}, f"Remembered: {fact}"
+
+
 _VALIDATORS = {
+    "remember": _remember,
     "open_in_app": _open_in_app,
     "whatsapp_voice_note": _voice_note,
     "call_and_say": _call_and_say,
@@ -308,6 +321,6 @@ def validate_action(name: str, args) -> dict | None:
         clean, summary = fn(args)
     except (ValueError, TypeError):
         return None
-    if name in ("whatsapp_voice_note", "call_and_say"):
+    if name in ("whatsapp_voice_note", "call_and_say", "remember"):
         name = "phone_task"  # the phone already knows how to do these
     return {"name": name, "args": clean, "summary": summary}

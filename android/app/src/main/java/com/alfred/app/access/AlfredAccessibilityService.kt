@@ -24,7 +24,7 @@ class AlfredAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Nothing to react to: the screen is read on demand.
+        com.alfred.app.ScreenCapture.take(this, event)
     }
 
     override fun onInterrupt() {

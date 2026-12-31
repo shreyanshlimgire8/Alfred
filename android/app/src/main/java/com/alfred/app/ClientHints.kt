@@ -111,6 +111,8 @@ object ClientHints {
         if (city.isNotEmpty()) builder.header("X-Alfred-City", encoded(city))
         val memory = memories().joinToString("\n")
         if (memory.isNotEmpty()) builder.header("X-Alfred-Memory", encoded(memory))
+        val instructions = ChatMemory.app?.let { Projects.instructions(it) }.orEmpty()
+        if (instructions.isNotEmpty()) builder.header("X-Alfred-Instructions", encoded(instructions))
         if (path.endsWith("/chat")) {
             val (phone, untrusted) = PhoneContext.forMessage(messageOf(request))
             if (phone.isNotEmpty()) builder.header("X-Alfred-Phone", encoded(phone))

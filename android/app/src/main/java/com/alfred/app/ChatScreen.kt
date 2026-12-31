@@ -223,6 +223,8 @@ fun ChatContent(view: ChatView, actions: ChatActions, drawer: DrawerState = reme
     var text by rememberSaveable { mutableStateOf("") }
     var memory by rememberSaveable { mutableStateOf(false) }
     if (memory) MemoryScreen { memory = false }
+    var projects by rememberSaveable { mutableStateOf(false) }
+    if (projects) ProjectsScreen { projects = false }
     var editing by remember(view.activeId) { mutableStateOf<Int?>(null) }
     var file by remember { mutableStateOf<Attachment?>(null) }
     var problem by remember { mutableStateOf("") }
@@ -259,6 +261,7 @@ fun ChatContent(view: ChatView, actions: ChatActions, drawer: DrawerState = reme
                 DrawerItem("Talk out loud", Icons24.TALK) { close(actions.talk) }
                 DrawerItem("Show me how", Icons24.GUIDE) { close { text = "Show me how to " } }
                 DrawerItem("Memory", Icons24.SEARCH) { close { memory = true } }
+                DrawerItem("Projects & instructions", Icons24.EDIT) { close { projects = true } }
                 SearchBox(search) { search = it }
                 Row(Modifier.fillMaxWidth().padding(26.dp, 14.dp, 22.dp, 4.dp)) {
                     Text("Chats", fontSize = 13.sp, color = Manor.Muted, modifier = Modifier.weight(1f))

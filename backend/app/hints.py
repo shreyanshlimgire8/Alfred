@@ -6,6 +6,7 @@ from urllib.parse import unquote_plus
 
 MODE: ContextVar[str] = ContextVar("alfred_mode", default="")
 CITY: ContextVar[str] = ContextVar("alfred_city", default="")
+INSTRUCTIONS: ContextVar[str] = ContextVar("alfred_instructions", default="")
 MEMORY: ContextVar[str] = ContextVar("alfred_memory", default="")
 TASKS: ContextVar[str] = ContextVar("alfred_tasks", default="")
 TOKEN: ContextVar[str] = ContextVar("alfred_token", default="")
@@ -28,6 +29,7 @@ def read(headers) -> None:
     city = unquote_plus(headers.get("x-alfred-city", ""))
     CITY.set(re.sub(r"[^\w ,.'-]", " ", city).strip()[:80])
     MEMORY.set(unquote_plus(headers.get("x-alfred-memory", ""))[:2000].strip())
+    INSTRUCTIONS.set(unquote_plus(headers.get("x-alfred-instructions", ""))[:3000].strip())
     PHONE.set(unquote_plus(headers.get("x-alfred-phone", ""))[:6000].strip())
     READ_ONLY.set(headers.get("x-alfred-read-only", "") == "1")
     TASKS.set(headers.get("x-alfred-tasks", "")[:300])

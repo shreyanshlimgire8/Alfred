@@ -134,6 +134,10 @@ object ChatMemory {
         var chat = all.firstOrNull { c -> c.name.lowercase().split(SPLIT).any { it.length >= 3 && it in words } }
         val following = System.currentTimeMillis() - lastAt < FOLLOW_UP_MS && FOLLOW.containsMatchIn(message)
         if (chat == null && following) chat = all.firstOrNull { it.name == lastChat }
+        if (chat == null && message.contains("best friend", ignoreCase = true)) {
+            val told = ClientHints.memories().filter { it.contains("best friend", ignoreCase = true) }.joinToString(" ").lowercase()
+            chat = all.firstOrNull { c -> c.name.lowercase().split(SPLIT).any { it.length >= 3 && it in told } }
+        }
         if (chat == null && ASKS.containsMatchIn(message)) chat = all.singleOrNull()
         if (chat == null) return ""
         lastChat = chat.name
@@ -170,6 +174,6 @@ object ChatMemory {
         }
         for (i in lines.indices.reversed()) take(i, MAX_CHARS)
         val title = "WhatsApp chat \"${chat.name}\", ${chat.messages} messages, ${chat.from} to ${chat.to}."
-        title + "\n" + lines.filterIndexed { i, _ -> keep[i] }.joinToString("\n")
+        title + ChatStore.facts(context, chat.name) + "\n" + lines.filterIndexed { i, _ -> keep[i] }.joinToString("\n")
     }.getOrDefault("")
 }

@@ -94,6 +94,8 @@ async def live_session(
     prompt = build_system_prompt(profile, body.client_time, body.timezone, search) + MEMORY_PROMPT + SPEAK_RULES + VOICE_PROMPT
     if hints.MEMORY.get():
         prompt += f"\nWhat the user asked you to remember:\n{hints.MEMORY.get()}"
+    if hints.INSTRUCTIONS.get():
+        prompt += f"\nThe user's own instructions, follow them:\n{hints.INSTRUCTIONS.get()}"
     if hints.CITY.get():
         prompt += f"\nThe phone's location says the user is near {hints.CITY.get()}."
     setup = build_setup(prompt, search)

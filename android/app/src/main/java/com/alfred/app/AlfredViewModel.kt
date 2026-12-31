@@ -180,6 +180,7 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openConversation(id: String) {
+        Projects.open(getApplication<Application>(), id)
         viewModelScope.launch {
             val title = state.conversations.firstOrNull { it.id == id }?.title ?: "Chat"
             try {
@@ -384,6 +385,7 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
                     when (ev) {
                         is ChatEvent.Meta -> {
                             state = state.copy(activeId = ev.conversationId, title = ev.title)
+                            Projects.bind(getApplication<Application>(), ev.conversationId)
                             pendingStore.edit().putString("cid", ev.conversationId).putString("asked", asked)
                                 .putLong("at", System.currentTimeMillis()).apply()
                         }

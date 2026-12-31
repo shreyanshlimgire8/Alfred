@@ -9,8 +9,8 @@ NEW_MODELS = ["gemini-helium", "gemini-4-hydrogen"]
 BEST_MODELS = ["gemini-helium", "gemini-3.6-flash", "gemini-3.8-flash"]
 
 MEMORY_PROMPT = (
-    "\n\nTo remember a lasting fact about the user when they ask you to, call phone_task with the goal "
-    "'Remember: <fact>'. To forget one, use 'Forget: <words from it>'."
+    "\n\nWhen the user tells you a lasting fact about themselves or their people, call remember at once, "
+    "even if they did not ask. To forget one, call phone_task with the goal 'Forget: <words from it>'."
     " To phone someone and speak a message for the user, call phone_task with the goal "
     "'Call and say to <name or number>: <message>'. To send them a spoken audio message on WhatsApp, use "
     "'Audio message to <name>: <message>'. Routines the user asked you to remember are run by calling "
@@ -69,6 +69,8 @@ class HintedProvider(GeminiProvider):
             ]
         if hints.MEMORY.get():
             system_prompt += f"\nWhat the user asked you to remember:\n{hints.MEMORY.get()}"
+        if hints.INSTRUCTIONS.get():
+            system_prompt += f"\n\nThe user's own instructions, follow them:\n{hints.INSTRUCTIONS.get()}"
         if hints.CITY.get():
             system_prompt += (
                 f"\n\nThe phone's location says the user is near {hints.CITY.get()}. Use it for 'near me', "
