@@ -28,7 +28,7 @@ def read(headers) -> None:
     city = unquote_plus(headers.get("x-alfred-city", ""))
     CITY.set(re.sub(r"[^\w ,.'-]", " ", city).strip()[:80])
     MEMORY.set(unquote_plus(headers.get("x-alfred-memory", ""))[:2000].strip())
-    PHONE.set(unquote_plus(headers.get("x-alfred-phone", ""))[:2000].strip())
+    PHONE.set(unquote_plus(headers.get("x-alfred-phone", ""))[:6000].strip())
     READ_ONLY.set(headers.get("x-alfred-read-only", "") == "1")
     TASKS.set(headers.get("x-alfred-tasks", "")[:300])
     scheme, _, token = headers.get("authorization", "").partition(" ")
