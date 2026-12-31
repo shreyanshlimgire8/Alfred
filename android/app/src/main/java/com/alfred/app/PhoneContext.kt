@@ -155,10 +155,7 @@ object PhoneContext {
         if ((briefing || CALENDAR.containsMatchIn(message)) && isOn(context, "calendar")) {
             parts.add("Calendar for the next 7 days:\n" + calendar(context))
         }
-        val phone = parts.joinToString("\n\n").take(MAX_CHARS)
-        // Imported chats hold other people's words, so a question that uses them may not run actions.
-        val memory = ChatMemory.context(context, message)
-        return listOf(phone, memory).filter { it.isNotEmpty() }.joinToString("\n\n") to (untrusted || memory.isNotEmpty())
+        return parts.joinToString("\n\n").take(MAX_CHARS) to untrusted
     }
 
     /** The other app's screen as text, or null when there is none to read. */

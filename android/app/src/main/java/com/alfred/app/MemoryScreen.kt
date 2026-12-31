@@ -66,7 +66,7 @@ fun MemoryScreen(onClose: () -> Unit) {
             Text("\u2190  Back", color = Manor.Gold, fontSize = 15.sp, modifier = Modifier.clickable(onClick = onClose))
             Text("Memory", fontFamily = Serif, fontSize = 34.sp, color = Manor.Ivory)
             Text(
-                "Chats stay on this phone. When you ask about one, only the matching lines go to Gemini. " +
+                "Chats stay on this phone. When you ask about one, that chat (all of it if it is small enough) goes to Gemini. " +
                     "Name the person in your question.",
                 color = Manor.Muted, fontSize = 14.sp, lineHeight = 20.sp,
             )

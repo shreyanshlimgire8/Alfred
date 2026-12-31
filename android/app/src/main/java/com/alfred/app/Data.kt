@@ -79,6 +79,7 @@ data class ChatRequest(
     val timezone: String? = null,
     val attachment: Attachment? = null,
     @SerialName("replace_from") val replaceFrom: String? = null,
+    @SerialName("chat_context") val chatContext: String? = null,
 )
 
 /** A photo or file sent with one message; [data] is base64. */
@@ -404,7 +405,10 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
             return@flow
         }
         val s = validSession()
-        val body = Http.json.encodeToString(ChatRequest(conversationId, message, clientTime, timezone, attachment, replaceFrom))
+        val body = Http.json.encodeToString(ChatRequest(
+            conversationId, message, clientTime, timezone, attachment, replaceFrom,
+            ChatMemory.app?.let { ChatMemory.context(it, message) }?.ifEmpty { null },
+        ))
         val request = Request.Builder()
             .url("${base()}/chat")
             .header("Authorization", "Bearer ${s.accessToken}")
