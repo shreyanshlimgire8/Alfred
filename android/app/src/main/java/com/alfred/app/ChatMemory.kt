@@ -98,6 +98,7 @@ object ChatMemory {
     }
 
     fun delete(context: Context, name: String) {
+        MediaMemory.forget(context, name)
         db(context).delete("msg", "chat = ?", arrayOf(name))
     }
 
@@ -138,13 +139,14 @@ object ChatMemory {
         lastChat = chat.name
         lastAt = System.currentTimeMillis()
 
+        val notes = MediaMemory.notes(context, chat.name)
         val db = db(context)
         val ids = ArrayList<Long>()
         val lines = ArrayList<String>()
         db.rawQuery("SELECT rowid, at, sender, body FROM msg WHERE chat = ? ORDER BY rowid", arrayOf(chat.name)).use {
             while (it.moveToNext()) {
                 ids.add(it.getLong(0))
-                lines.add("${it.getString(1)} ${it.getString(2)}: ${tidy(it.getString(3)).take(600)}")
+                lines.add("${it.getString(1)} ${it.getString(2)}: ${tidy(MediaMemory.annotate(it.getString(3), notes)).take(600)}")
             }
         }
         val keep = BooleanArray(lines.size)

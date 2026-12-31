@@ -46,12 +46,12 @@ fun MemoryScreen(onClose: () -> Unit) {
         chats = withContext(Dispatchers.IO) { ChatMemory.chats(context) }
     }
     LaunchedEffect(Unit) { reload() }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
                 busy = true
                 note = "Reading the chat\u2026"
-                note = withContext(Dispatchers.IO) { ChatMemory.import(context, uri) }
+                note = withContext(Dispatchers.IO) { MediaMemory.importAll(context, uris) }
                 reload()
                 busy = false
             }
@@ -73,7 +73,7 @@ fun MemoryScreen(onClose: () -> Unit) {
             Text(
                 "Import a WhatsApp chat", color = Manor.Night, fontSize = 15.sp,
                 modifier = Modifier.clip(CircleShape).background(Manor.Gold)
-                    .clickable(enabled = !busy) { picker.launch(arrayOf("text/plain", "application/zip", "*/*")) }
+                    .clickable(enabled = !busy) { picker.launch(arrayOf("*/*")) }
                     .padding(horizontal = 22.dp, vertical = 13.dp),
             )
             if (note.isNotEmpty()) Text(note, color = Manor.IvorySoft, fontSize = 14.sp)
@@ -84,6 +84,7 @@ fun MemoryScreen(onClose: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text(chat.name, color = Manor.Ivory, fontSize = 16.sp)
                         Text("${chat.messages} messages, ${chat.from} to ${chat.to}", color = Manor.Muted, fontSize = 12.sp)
+                        MediaButtons(chat.name)
                     }
                     Text(
                         if (doomed == chat.name) "Tap again" else "Delete", color = Manor.Danger, fontSize = 13.sp,

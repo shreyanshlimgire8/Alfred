@@ -398,7 +398,8 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
         replaceFrom: String? = null,
     ): Flow<ChatEvent> = flow {
         // Simple phone commands are done here, so they are instant and work without internet.
-        val instant = if (attachment == null && replaceFrom == null) InstantCommands.reply(message) else null
+        val instant = if (attachment == null && replaceFrom == null) InstantCommands.reply(message) ?: ChatMemory.app?.let { MediaMemory.reply(it, message) }
+        else null
         if (instant != null) {
             emit(ChatEvent.Delta(instant))
             emit(ChatEvent.Done(ChatMessage(role = "assistant", content = instant)))

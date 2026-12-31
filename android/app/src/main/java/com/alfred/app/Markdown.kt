@@ -45,6 +45,7 @@ fun Markdown(text: String) {
                 when (block) {
                     is Block.Code -> CodeBlock(block)
                     is Block.Table -> Table(block.rows)
+                    is Block.Media -> MediaTile(block.path, block.label)
                     is Block.Heading -> Text(
                         inline(block.text), fontFamily = Serif, fontWeight = FontWeight.SemiBold,
                         fontSize = 21.sp, lineHeight = 27.sp, color = Manor.Gold,
@@ -118,6 +119,7 @@ private sealed interface Block {
     data class Quote(val text: String) : Block
     data class Code(val language: String, val text: String) : Block
     data class Table(val rows: List<List<String>>) : Block
+    data class Media(val path: String, val label: String) : Block
 }
 
 private val BULLET_LINE = Regex("^(\\s*)[-*+]\\s+(.*)$")
@@ -158,6 +160,11 @@ private fun blocks(text: String): List<Block> {
                 }
                 i--
                 if (rows.isNotEmpty()) out.add(Block.Table(rows))
+            }
+            trimmed.startsWith("[[media:") && trimmed.endsWith("]]") -> {
+                flush()
+                val inside = trimmed.removePrefix("[[media:").removeSuffix("]]")
+                out.add(Block.Media(inside.substringBeforeLast('|'), inside.substringAfterLast('|')))
             }
             heading != null -> {
                 flush()
