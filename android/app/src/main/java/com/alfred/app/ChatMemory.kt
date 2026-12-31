@@ -10,10 +10,17 @@ import java.io.BufferedInputStream
 import java.io.InputStream
 import java.util.zip.ZipInputStream
 
-/** Imported chats, kept only on this phone. Only the few lines a question needs are sent with it. */
+/** Imported chats, kept on this phone. A question about one sends that chat with it. */
 object ChatMemory {
     private const val FILE = "memory.db"
-    private const val MAX_CHARS = 3500
+
+    /** About 70,000 tokens: small chats are read whole, so nothing is missed by a word search. */
+    private const val MAX_CHARS = 240_000
+    private const val FOLLOW_UP_MS = 15 * 60_000L
+
+    @Volatile var app: Context? = null
+    @Volatile private var lastChat = ""
+    @Volatile private var lastAt = 0L
 
     data class Chat(val name: String, val messages: Int, val from: String, val to: String)
 
@@ -94,8 +101,11 @@ object ChatMemory {
         db(context).delete("msg", "chat = ?", arrayOf(name))
     }
 
-    private val ASKS = Regex("(?i)\\b(chats?|did (we|he|she|they)|have we|we talked|said|told me|remember when)\\b")
-    private val COMMAND = Regex("(?i)^\\s*(send|call|message|text|remind|tell|open|set|play)\\b")
+    private val ASKS = Regex("(?i)\\b(chats?|memory|did (we|he|she|they)|have we|we talked|told me|remember when)\\b")
+    private val FOLLOW = Regex("(?i)\\b(he|him|his|she|her|chats?|memory|messages?)\\b")
+    private val COMMAND = Regex("(?i)^\\s*(send|call|message|text|remind|tell (?!me)|open|set|play)\\b")
+    private val WEB = Regex("(?i)\\b(web|google|internet|online)\\b")
+    private val ATTACHED = Regex("\\S+\\.(\\w{2,5}) \\(file attached\\)")
     private val SPLIT = Regex("[^\\p{L}\\p{M}\\p{N}]+")
     private val STOP = (
         "the and for are was were did does what when where who why how that this with about from have has had " +
@@ -103,64 +113,61 @@ object ChatMemory {
             "any ever last time remember me my we he it is in on of to do"
         ).split(" ").toSet()
 
-    /** Lines from imported chats that bear on [message], or nothing. */
+    /** A sent file as a short note: Alfred cannot see what was in it. */
+    private fun tidy(body: String): String = ATTACHED.replace(body) {
+        when (it.groupValues[1].lowercase()) {
+            "jpg", "jpeg", "png" -> "[sent a photo]"
+            "webp" -> "[sticker]"
+            "mp4" -> "[sent a video]"
+            "opus", "m4a", "mp3" -> "[sent a voice note]"
+            else -> "[sent a file]"
+        }
+    }
+
+    /** The imported chat that [message] is about, as text, or nothing. */
     fun context(context: Context, message: String): String = runCatching {
         if (!context.getDatabasePath(FILE).exists()) return ""
-        val asks = ASKS.containsMatchIn(message)
-        if (!asks && COMMAND.containsMatchIn(message)) return ""
+        if (COMMAND.containsMatchIn(message) || WEB.containsMatchIn(message)) return ""
         val words = message.lowercase().split(SPLIT).filter { it.isNotEmpty() }
         val all = chats(context)
-        val named = all.filter { chat ->
-            chat.name.lowercase().split(SPLIT).any { it.length >= 3 && it in words }
-        }
-        if (named.isEmpty() && !asks) return ""
-        val targets = named.ifEmpty { all }
-        val nameWords = targets.flatMap { it.name.lowercase().split(SPLIT) }.toSet()
-        val terms = words.filter { it.length >= 3 && it !in STOP && it !in nameWords }.distinct().take(8)
+        var chat = all.firstOrNull { c -> c.name.lowercase().split(SPLIT).any { it.length >= 3 && it in words } }
+        val following = System.currentTimeMillis() - lastAt < FOLLOW_UP_MS && FOLLOW.containsMatchIn(message)
+        if (chat == null && following) chat = all.firstOrNull { it.name == lastChat }
+        if (chat == null && ASKS.containsMatchIn(message)) chat = all.singleOrNull()
+        if (chat == null) return ""
+        lastChat = chat.name
+        lastAt = System.currentTimeMillis()
+
         val db = db(context)
-        val out = StringBuilder()
-        for (chat in targets.take(2)) {
-            out.append("Imported WhatsApp chat \"${chat.name}\": ${chat.messages} messages, ${chat.from} to ${chat.to}.\n")
-        }
-        val hits = ArrayList<Triple<Long, String, Int>>()
-        if (terms.isNotEmpty()) {
-            val match = terms.joinToString(" OR ") { "body:$it*" }
-            db.rawQuery(
-                "SELECT rowid, chat, body FROM msg WHERE msg MATCH ? ORDER BY rowid DESC LIMIT 600", arrayOf(match),
-            ).use { c ->
-                while (c.moveToNext()) {
-                    val chat = c.getString(1)
-                    if (targets.none { it.name == chat }) continue
-                    val body = c.getString(2).lowercase()
-                    hits.add(Triple(c.getLong(0), chat, terms.count { it in body }))
-                }
+        val ids = ArrayList<Long>()
+        val lines = ArrayList<String>()
+        db.rawQuery("SELECT rowid, at, sender, body FROM msg WHERE chat = ? ORDER BY rowid", arrayOf(chat.name)).use {
+            while (it.moveToNext()) {
+                ids.add(it.getLong(0))
+                lines.add("${it.getString(1)} ${it.getString(2)}: ${tidy(it.getString(3)).take(600)}")
             }
         }
-        val spans = hits.sortedByDescending { it.third }.take(8).map { Triple(it.second, it.first - 2, it.first + 2) }
-        val seen = HashSet<Long>()
-        fun add(sql: String, args: Array<String>) {
-            db.rawQuery(sql, args).use { c ->
-                while (c.moveToNext() && out.length < MAX_CHARS) {
-                    if (seen.add(c.getLong(0))) {
-                        out.append("${c.getString(1)} ${c.getString(2)}: ${c.getString(3).take(220)}\n")
-                    }
-                }
+        val keep = BooleanArray(lines.size)
+        var size = 0
+        fun take(i: Int, limit: Int) {
+            if (i in lines.indices && !keep[i] && size + lines[i].length < limit) {
+                keep[i] = true
+                size += lines[i].length + 1
             }
         }
-        for ((chat, low, high) in spans) {
-            add(
-                "SELECT rowid, at, sender, body FROM msg WHERE chat = ? AND rowid BETWEEN $low AND $high ORDER BY rowid",
-                arrayOf(chat),
-            )
+        if (lines.sumOf { it.length + 1 } > MAX_CHARS) {
+            // Too long to send whole: first the places that mention the words, then the newest.
+            val nameWords = chat.name.lowercase().split(SPLIT).toSet()
+            val terms = words.filter { it.length >= 3 && it !in STOP && it !in nameWords }.distinct().take(8)
+            lines.indices
+                .map { i -> i to terms.count { it in lines[i].lowercase() } }
+                .filter { it.second > 0 }
+                .sortedByDescending { it.second }
+                .take(150)
+                .forEach { (i, _) -> for (j in i - 6..i + 12) take(j, MAX_CHARS / 2) }
         }
-        if (spans.isEmpty()) {
-            out.append("No line matched the words; these are the latest:\n")
-            add(
-                "SELECT * FROM (SELECT rowid AS id, at, sender, body FROM msg WHERE chat = ? ORDER BY rowid DESC LIMIT 25) " +
-                    "ORDER BY id",
-                arrayOf(targets.first().name),
-            )
-        }
-        out.toString().take(MAX_CHARS)
+        for (i in lines.indices.reversed()) take(i, MAX_CHARS)
+        val title = "WhatsApp chat \"${chat.name}\", ${chat.messages} messages, ${chat.from} to ${chat.to}."
+        title + "\n" + lines.filterIndexed { i, _ -> keep[i] }.joinToString("\n")
     }.getOrDefault("")
 }
