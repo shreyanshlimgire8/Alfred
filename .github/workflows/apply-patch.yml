@@ -1,11 +1,11 @@
 name: Apply patch
 
-# Upload a .patch file to the repository and this applies it, runs the backend tests,
-# commits the result and starts the usual builds.
+# Upload a .patch or .apply.py file to the repository and this applies it, runs the backend
+# tests, commits the result and starts the usual builds.
 on:
   push:
     branches: [main]
-    paths: ["**.patch"]
+    paths: ["**.patch", "**.apply.py"]
 
 jobs:
   apply:
@@ -18,12 +18,16 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Apply the patch
+      - name: Apply the changes
         shell: bash
         run: |
           shopt -s nullglob globstar
           for p in **/*.patch; do
             git apply --index "$p"
+            git rm -qf "$p"
+          done
+          for p in *.apply.py; do
+            python "$p"
             git rm -qf "$p"
           done
       - name: Backend tests
@@ -38,7 +42,7 @@ jobs:
           git config user.name "${{ github.actor }}"
           git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
           git add -A
-          git commit -qm "New chat design, fonts, attachments, voice notes in live voice"
+          git commit -qm "Apply: ${{ github.event.head_commit.message }}"
           git push -q
           gh workflow run ci.yml --ref main
           gh workflow run ui-test.yml --ref main
