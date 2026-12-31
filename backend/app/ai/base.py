@@ -19,6 +19,13 @@ class TextDelta:
 
 
 @dataclass
+class Thought:
+    """A summary of the model's reasoning, shown while it works."""
+
+    text: str
+
+
+@dataclass
 class ToolCall:
     """An action for the phone to run."""
 

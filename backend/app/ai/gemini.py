@@ -5,6 +5,7 @@ from typing import AsyncIterator
 
 import httpx
 
+from .base import Thought
 from .base import ChatMessage, ProviderError, Status, TextDelta, ToolCall, ToolHandler
 
 # Google retires models regularly. If a model is missing (404), out of quota (429) or overloaded (5xx),
@@ -96,11 +97,16 @@ class GeminiProvider:
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
                 ":streamGenerateContent?alt=sse"
             )
+            body = payload
+            if model.startswith(("gemini-2.5", "gemini-3")):
+                config = payload.get("generationConfig", {})
+                thinking = {**config.get("thinkingConfig", {}), "includeThoughts": True}
+                body = {**payload, "generationConfig": {**config, "thinkingConfig": thinking}}
             parts: list[dict] = []
             yielded = False
             try:
                 async with client.stream(
-                    "POST", url, json=payload, headers={"x-goog-api-key": self.api_key}
+                    "POST", url, json=body, headers={"x-goog-api-key": self.api_key}
                 ) as r:
                     if r.status_code >= 400:
                         detail = _google_message(await r.aread())
@@ -133,6 +139,8 @@ class GeminiProvider:
                         for cand in obj.get("candidates", []):
                             for part in (cand.get("content") or {}).get("parts", []):
                                 if part.get("thought"):
+                                    if part.get("text"):
+                                        yield Thought(part["text"])
                                     continue
                                 # Parts are kept exactly as returned: Gemini 3 needs the thought
                                 # signatures on function calls echoed back on the next request.

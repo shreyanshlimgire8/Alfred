@@ -1,4 +1,5 @@
 import asyncio
+import anyio
 import json
 import logging
 import re
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from .actions import TOOL_DECLARATIONS, validate_action
 from .ai import ChatMessage, ProviderError, Status, TextDelta, ToolCall, get_provider
+from .ai.base import Thought
 from .auth import AuthedUser, current_user
 from .assist import router as assist_router
 from .chat_reply import router as chat_reply_router
@@ -273,10 +275,31 @@ async def chat(
         raise
 
     return StreamingResponse(
-        _chat_events(req, settings, store, conv, history, profile, received, cut),
+        _detached(_chat_events(req, settings, store, conv, history, profile, received, cut)),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+async def _detached(events):
+    """Finishes and saves the reply even if the phone disconnects halfway."""
+    queue: asyncio.Queue = asyncio.Queue()
+
+    async def run():
+        try:
+            async for event in events:
+                queue.put_nowait(event)
+        finally:
+            queue.put_nowait(None)
+
+    task = asyncio.create_task(run())
+    try:
+        while (event := await queue.get()) is not None:
+            yield event
+    finally:
+        if not task.done():
+            with anyio.CancelScope(shield=True):
+                await task
 
 
 async def _chat_events(req, settings, store, conv, history, profile, received, cut=None):
@@ -306,6 +329,8 @@ async def _chat_events(req, settings, store, conv, history, profile, received, c
             if isinstance(ev, TextDelta):
                 text_parts.append(ev.text)
                 yield sse("delta", {"text": ev.text})
+            elif isinstance(ev, Thought):
+                yield sse("thought", {"text": ev.text})
             elif isinstance(ev, Status):
                 yield sse("status", {"text": ev.text})
             elif isinstance(ev, ToolCall) and len(proposals) < 3:

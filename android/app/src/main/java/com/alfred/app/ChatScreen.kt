@@ -465,6 +465,7 @@ private fun MessageView(
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (!mine && m.thoughts.isNotEmpty()) Thoughts(m.thoughts, live = writing && m.content.isEmpty())
         if (mine) {
             Box(
                 Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp))
@@ -479,7 +480,7 @@ private fun MessageView(
                     if (edit != null) Act(Icons24.EDIT, "Edit", edit)
                 }
             }
-        } else if (m.content.isEmpty() && m.actions.isEmpty()) {
+        } else if (m.content.isEmpty() && m.actions.isEmpty() && m.thoughts.isEmpty()) {
             Thinking()
         } else if (m.content.isNotEmpty()) {
             Markdown(m.content)
@@ -496,14 +497,7 @@ private fun MessageView(
                 if (retry != null) Act(Icons24.RETRY, "Answer again", retry)
             }
         }
-        if (!mine && latest && m.content.length > 60) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Suggestion("Shorter") { actions.send("Say that shorter") }
-                Suggestion("Explain more") { actions.send("Explain that in more detail") }
-                Suggestion("Simpler") { actions.send("Explain that more simply") }
-                Suggestion("Example") { actions.send("Give me an example") }
-            }
-        }
+        if (!mine && latest) FollowUps(m.suggestions) { actions.send(it) }
     }
 }
 
@@ -595,12 +589,12 @@ private fun Composer(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box {
                 IconTap({ adding = true }, Modifier.border(1.dp, Manor.Hairline, CircleShape)) { PlusIcon(Manor.IvorySoft) }
-                DropdownMenu(expanded = adding, onDismissRequest = { adding = false }) {
-                    DropdownMenuItem(text = { Text("Attach a photo") }, onClick = { adding = false; pick("image/*") })
-                    DropdownMenuItem(text = { Text("Attach a file") }, onClick = { adding = false; pick("*/*") })
-                    DropdownMenuItem(text = { Text("Take a photo") }, onClick = { adding = false; actions.camera() })
-                    DropdownMenuItem(text = { Text("Talk out loud") }, onClick = { adding = false; actions.talk() })
-                    DropdownMenuItem(text = { Text("Show me how\u2026") }, onClick = { adding = false; onText("Show me how to ") })
+                if (adding) {
+                    AttachSheet(
+                        onDismiss = { adding = false }, camera = actions.camera,
+                        photos = { pick("image/*") }, files = { pick("*/*") },
+                        talk = actions.talk, guide = { onText("Show me how to ") },
+                    )
                 }
             }
             Box(Modifier.weight(1f).padding(start = 8.dp)) {

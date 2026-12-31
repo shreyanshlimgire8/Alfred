@@ -113,3 +113,32 @@ async def agent_look(
     except ProviderError as e:
         raise HTTPException(status_code=502, detail=str(e))
     return {"action": validate_look(text)}
+
+
+SUGGEST_PROMPT = (
+    "Given one exchange between a user and an assistant, write 3 short follow-up messages this user is likely "
+    "to send next. Each must be specific to what was just said, written as the user would type it, in the "
+    "user's language, at most 7 words. Answer with a JSON array of 3 strings."
+)
+
+
+class SuggestIn(BaseModel):
+    question: str = Field(max_length=4000)
+    answer: str = Field(max_length=8000)
+
+
+@router.post("/suggest")
+async def suggest(
+    body: SuggestIn,
+    user: AuthedUser = Depends(current_user),
+    settings: Settings = Depends(get_settings),
+):
+    try:
+        text = await get_provider(settings).generate(
+            [{"text": f"USER: {body.question}\nASSISTANT: {body.answer}"}], SUGGEST_PROMPT,
+            json_mode=True, max_tokens=800,
+        )
+        ideas = json.loads(text)
+        return {"suggestions": [i.strip()[:60] for i in ideas if isinstance(i, str) and i.strip()][:3]}
+    except (ProviderError, ValueError, TypeError):
+        return {"suggestions": []}

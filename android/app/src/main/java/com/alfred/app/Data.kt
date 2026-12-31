@@ -1,5 +1,6 @@
 package com.alfred.app
 
+import kotlinx.serialization.json.jsonArray
 import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -66,6 +67,8 @@ data class ChatMessage(
     val content: String,
     @SerialName("created_at") val createdAt: String = "",
     val actions: List<ActionItem> = emptyList(),
+    val thoughts: String = "",
+    val suggestions: List<String> = emptyList(),
 )
 
 @Serializable
@@ -91,6 +94,7 @@ data class BotProfile(
 sealed interface ChatEvent {
     data class Meta(val conversationId: String, val title: String) : ChatEvent
     data class Delta(val text: String) : ChatEvent
+    data class Thought(val text: String) : ChatEvent
     data class Action(val item: ActionItem) : ChatEvent
     data class Done(val message: ChatMessage) : ChatEvent
     data class Failure(val detail: String) : ChatEvent
@@ -109,7 +113,7 @@ object Http {
     /** For streamed replies: no overall deadline, but fail if the stream goes quiet. */
     val streamClient: OkHttpClient = client.newBuilder()
         .callTimeout(0, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
         .build()
 
     suspend fun execute(request: Request): Pair<Int, String> = withContext(Dispatchers.IO) {
@@ -365,6 +369,17 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
         call("/actions/$actionId/decision", "POST", body) { }
     }
 
+    /** Follow-up questions written for this exchange. */
+    suspend fun suggest(question: String, answer: String): List<String> {
+        val body = buildJsonObject {
+            put("question", question.take(4000))
+            put("answer", answer.take(8000))
+        }.toString()
+        return call("/suggest", "POST", body) { text ->
+            Http.json.parseToJsonElement(text).jsonObject["suggestions"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+        }
+    }
+
     @Volatile private var streaming: okhttp3.Call? = null
 
     /** Cuts the reply that is arriving. */
@@ -436,6 +451,8 @@ class BackendRepository(private val auth: AuthRepository, private val store: Ses
                 o["conversation_id"]!!.jsonPrimitive.content,
                 o["title"]?.jsonPrimitive?.contentOrNull ?: "Chat",
             )
+            "thought" -> ChatEvent.Thought(o["text"]?.jsonPrimitive?.contentOrNull ?: "")
+            "status" -> ChatEvent.Thought((o["text"]?.jsonPrimitive?.contentOrNull ?: "") + "\n")
             "delta" -> ChatEvent.Delta(o["text"]?.jsonPrimitive?.contentOrNull ?: "")
             "action" -> ChatEvent.Action(Http.json.decodeFromJsonElement<ActionItem>(o))
             "done" -> ChatEvent.Done(Http.json.decodeFromJsonElement<ChatMessage>(o["message"]!!))

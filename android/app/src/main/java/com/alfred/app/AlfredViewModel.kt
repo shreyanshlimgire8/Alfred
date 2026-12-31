@@ -1,5 +1,6 @@
 package com.alfred.app
 
+import kotlinx.coroutines.delay
 import android.app.Application
 import android.content.pm.PackageManager
 import androidx.compose.runtime.getValue
@@ -148,6 +149,7 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
     // so concurrent loads cannot overwrite each other with stale data.
 
     private fun loadAccountData() {
+        resumePending()
         viewModelScope.launch {
             try {
                 val (convs, prof) = coroutineScope {
@@ -284,6 +286,67 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
         if (voice.isSpeaking()) voice.stopSpeaking() else voice.speak(text)
     }
 
+    private val pendingStore get() = getApplication<Application>().getSharedPreferences("alfred_pending", 0)
+    private var resumed = false
+
+    private fun suggestAfter(question: String, reply: ChatMessage) {
+        viewModelScope.launch {
+            val ideas = try {
+                backend.suggest(question, reply.content)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+            state = state.copy(messages = state.messages.map { if (it.id == reply.id) it.copy(suggestions = ideas) else it })
+        }
+    }
+
+    /** Waits for a reply the server is still writing. */
+    private suspend fun recover(cid: String, asked: String, known: Set<String>): Boolean {
+        for (attempt in 1..60) {
+            delay(3000)
+            if (stopped || state.activeId != cid) return false
+            val messages = try {
+                backend.messages(cid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                continue
+            }
+            val at = messages.indexOfLast { it.role == "user" && it.content == asked }
+            val answer = messages.getOrNull(at + 1)
+            if (at >= 0 && answer != null && answer.role == "assistant" && answer.id !in known) {
+                state = state.copy(messages = messages, sending = false, error = null)
+                pendingStore.edit().clear().apply()
+                return true
+            }
+        }
+        return false
+    }
+
+    /** The app was closed while a reply was on its way: go back to it. */
+    private fun resumePending() {
+        if (resumed) return
+        resumed = true
+        val cid = pendingStore.getString("cid", null) ?: return
+        val asked = pendingStore.getString("asked", null) ?: return
+        if (System.currentTimeMillis() - pendingStore.getLong("at", 0) > 600_000 || state.sending) return
+        stopped = false
+        state = state.copy(
+            activeId = cid, title = "Chat", sending = true,
+            messages = listOf(ChatMessage(role = "user", content = asked), ChatMessage(role = "assistant", content = "")),
+        )
+        viewModelScope.launch {
+            val found = recover(cid, asked, emptySet())
+            state = state.copy(sending = false)
+            if (!found && state.activeId == cid) {
+                pendingStore.edit().clear().apply()
+                openConversation(cid)
+            }
+        }
+    }
+
     private fun updateLast(change: (ChatMessage) -> ChatMessage) {
         val list = state.messages
         if (list.isEmpty()) return
@@ -312,13 +375,19 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
             // Speak as the words arrive instead of waiting for the whole reply.
             val speakIt = viaVoice || state.speakReplies
             if (speakIt) voice.beginSpeech()
+            val known = state.messages.map { it.id }.toSet()
             var finalText = ""
             try {
                 val zone = ZoneId.systemDefault()
                 val now = ZonedDateTime.now(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
                 backend.chatStream(state.activeId, msg, now, zone.id, attachment, replaceFrom).collect { ev ->
                     when (ev) {
-                        is ChatEvent.Meta -> state = state.copy(activeId = ev.conversationId, title = ev.title)
+                        is ChatEvent.Meta -> {
+                            state = state.copy(activeId = ev.conversationId, title = ev.title)
+                            pendingStore.edit().putString("cid", ev.conversationId).putString("asked", asked)
+                                .putLong("at", System.currentTimeMillis()).apply()
+                        }
+                        is ChatEvent.Thought -> updateLast { it.copy(thoughts = it.thoughts + ev.text) }
                         is ChatEvent.Delta -> {
                             updateLast { it.copy(content = it.content + ev.text) }
                             if (speakIt) voice.speakMore(ev.text)
@@ -330,6 +399,8 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
                         is ChatEvent.Done -> {
                             finalText = ev.message.content
                             updateLast { it.copy(id = ev.message.id, content = ev.message.content) }
+                            pendingStore.edit().clear().apply()
+                            if (ev.message.id.isNotEmpty()) suggestAfter(msg, ev.message)
                             if (speakIt) voice.endSpeech(ev.message.content)
                         }
                         is ChatEvent.Failure -> throw ApiException(500, ev.detail)
@@ -340,6 +411,14 @@ class AlfredViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // The server carries on after a dropped connection, so wait for what it saves.
+                val cid = state.activeId
+                if (!stopped && replaceFrom == null && cid != null && e is ApiException && e.code == 0) {
+                    if (speakIt) voice.stopSpeaking()
+                    state = state.copy(error = "Connection dropped. Fetching the reply\u2026")
+                    if (recover(cid, asked, known)) return@launch
+                    state = state.copy(error = null)
+                }
                 val last = state.messages.lastOrNull()
                 val messages = if (last != null && last.role == "assistant" && last.content.isEmpty() && last.actions.isEmpty()) {
                     state.messages.dropLast(1)
