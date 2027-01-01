@@ -166,7 +166,7 @@ def test_with_a_search_key_alfred_can_search_and_must_not_open_a_browser_instead
 def test_without_a_search_key_alfred_says_he_cannot_search():
     authed_client().post("/chat", json={"message": "weather in pune"})
     assert "web_search" not in tool_names()
-    assert FakeProvider.last_handler is None
+    assert FakeProvider.last_handler is not None  # past chats are still searchable
     assert "cannot search the web" in FakeProvider.last_system
 
 

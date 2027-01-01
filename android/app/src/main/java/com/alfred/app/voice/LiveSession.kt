@@ -85,6 +85,8 @@ class LiveSession(
     /** A phone call needs the microphone and speaker, so it is placed once the conversation has closed. */
     @Volatile private var afterwards: Pair<String, JsonObject>? = null
     @Volatile private var leaveBy = 0L
+    /** After a chat has been read aloud to the model, nothing is done on its say-so. */
+    @Volatile private var readChat = false
 
     /**
      * Runs the conversation; blocks until it is over. Returns false if live voice could not start, so that the
@@ -239,6 +241,20 @@ class LiveSession(
     private fun runTool(socket: WebSocket, api: AssistApi, id: String, name: String, args: JsonObject) {
         val result: JsonObject = try {
             runBlocking {
+                if (name == "recall_chat") {
+                    val person = args["person"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val about = args["question"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val found = com.alfred.app.ChatMemory.context(context, "memory $person $about").takeLast(24_000)
+                    readChat = found.isNotEmpty()
+                    return@runBlocking buildJsonObject {
+                        put("chat", found.ifEmpty { "No imported chat matches that name." })
+                    }
+                }
+                if (readChat) {
+                    return@runBlocking buildJsonObject {
+                        put("error", "Actions are off after reading a chat. Ask the user to start a new conversation.")
+                    }
+                }
                 val checked = api.liveTool(name, args)
                 val action = checked["action"]?.jsonObject
                 val name0 = action?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()

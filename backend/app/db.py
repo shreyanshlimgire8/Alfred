@@ -135,6 +135,13 @@ class Store:
             f"/messages?conversation_id=eq.{cid}&created_at=gte.{quote(start)}&created_at=lt.{quote(end)}",
         )
 
+    async def search_messages(self, words: str) -> list[dict]:
+        pattern = quote(f"*{words}*", safe="*")
+        return await self._request(
+            "GET",
+            f"/messages?content=ilike.{pattern}&select=role,content,created_at&order=created_at.desc&limit=12",
+        )
+
     async def add_messages(self, rows: list[dict]) -> list[dict]:
         return await self._request("POST", "/messages", json=rows, prefer="return=representation")
 

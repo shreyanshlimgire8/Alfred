@@ -34,7 +34,7 @@ SAFETY_SETTINGS = [
 ]
 
 # Tools the backend runs itself. Everything else the model calls is an action for the phone.
-SERVER_TOOLS = {"web_search"}
+SERVER_TOOLS = {"web_search", "search_past_chats"}
 MAX_STEPS = 3
 
 # Models that just failed, with the time (time.monotonic) until which they are skipped.
@@ -274,7 +274,8 @@ class GeminiProvider:
                 for name, args in calls:
                     if tool_handler and name in SERVER_TOOLS:
                         query = str(args.get("query", "")).strip()[:80]
-                        yield Status(f"Searching the web for: {query}" if query else "Searching the web...")
+                        where = "past chats" if name == "search_past_chats" else "the web"
+                        yield Status(f"Searching {where} for: {query}" if query else "Searching the web...")
                         try:
                             result = await tool_handler(name, args)
                         except Exception:

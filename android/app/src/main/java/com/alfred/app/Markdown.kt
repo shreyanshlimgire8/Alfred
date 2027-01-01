@@ -45,7 +45,7 @@ fun Markdown(text: String) {
                 when (block) {
                     is Block.Code -> CodeBlock(block)
                     is Block.Table -> Table(block.rows)
-                    is Block.Media -> MediaTile(block.path, block.label)
+                    is Block.Media -> if (block.path.startsWith("slideshow:")) Slideshow(block.path.substringAfter(':')) else MediaTile(block.path, block.label)
                     is Block.Heading -> Text(
                         inline(block.text), fontFamily = Serif, fontWeight = FontWeight.SemiBold,
                         fontSize = 21.sp, lineHeight = 27.sp, color = Manor.Gold,

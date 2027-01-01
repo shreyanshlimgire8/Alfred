@@ -86,6 +86,7 @@ fun MemoryScreen(onClose: () -> Unit) {
                         Text("${chat.messages} messages, ${chat.from} to ${chat.to}", color = Manor.Muted, fontSize = 12.sp)
                         MediaButtons(chat.name)
                         ChatExtrasRow(chat.name) { scope.launch { reload() } }
+                        StudyRow(chat.name)
                     }
                     Text(
                         if (doomed == chat.name) "Tap again" else "Delete", color = Manor.Danger, fontSize = 13.sp,

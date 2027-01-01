@@ -41,6 +41,7 @@ object ClientHints {
         PhoneContext.init(context)
         ChatMemory.app = context.applicationContext
         EventWatch.schedule(context.applicationContext)
+        LearnJob.schedule(context.applicationContext)
         refreshLocation(context.applicationContext)
     }
 

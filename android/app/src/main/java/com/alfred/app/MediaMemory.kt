@@ -120,7 +120,7 @@ object MediaMemory {
 
     /** The message with a described picture spelled out, so the description is read with the chat. */
     fun annotate(body: String, notes: Map<String, String>): String = ATTACHED.replace(body) {
-        notes[it.groupValues[1]]?.let { note -> "[sent a photo: $note]" } ?: it.value
+        notes[it.groupValues[1]]?.let { note -> "[attached: $note]" } ?: it.value
     }
 
     fun forget(context: Context, chat: String) {
