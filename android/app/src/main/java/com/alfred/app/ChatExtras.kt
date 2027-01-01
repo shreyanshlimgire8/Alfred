@@ -58,7 +58,7 @@ fun FollowUps(ideas: List<String>, onPick: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ideas.forEach { idea ->
             Row(
-                Modifier.fillMaxWidth().clip(shape).background(Manor.Panel).clickable { onPick(idea) }
+                Modifier.fillMaxWidth().clip(shape).background(Manor.Panel).pressable { onPick(idea) }
                     .padding(horizontal = 16.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

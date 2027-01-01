@@ -98,7 +98,7 @@ TOOL_DECLARATIONS = [
     _tool(
         "open_in_app",
         "Open an app straight at what the user wants. app is one of youtube, youtube_music, spotify, google, maps, "
-        "photos, drive, play_store, amazon, flipkart, instagram (search for query), gmail (a new email with query "
+        "photos, drive, play_store, amazon, flipkart, instagram, zomato, swiggy, telegram, linkedin, reddit, x, github, netflix (search for query), gmail (a new email with query "
         "as its text) or keep (a new note). Use this before operating the screen.",
         {"app": _S, "query": _S},
         ["app", "query"],
@@ -278,7 +278,8 @@ def _call_and_say(a: dict):
 
 
 _APPS = ("youtube", "youtube_music", "spotify", "google", "maps", "photos", "drive", "play_store", "amazon",
-         "flipkart", "instagram", "gmail", "keep")
+         "flipkart", "instagram", "gmail", "keep",
+         "zomato", "swiggy", "telegram", "linkedin", "reddit", "x", "github", "netflix")
 
 
 def _open_in_app(a: dict):

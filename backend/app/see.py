@@ -170,3 +170,28 @@ async def describe(
     except ProviderError as e:
         raise HTTPException(status_code=502, detail=str(e))
     return {"note": note.strip()}
+
+
+EXPAND_PROMPT = (
+    "Give up to 12 other words a person might use for the word given, in English and in Hindi or Marathi written "
+    "in Latin letters, including close synonyms and common spellings. Answer with a JSON array of single words."
+)
+
+
+class ExpandIn(BaseModel):
+    word: str = Field(min_length=1, max_length=40)
+
+
+@router.post("/expand")
+async def expand(
+    body: ExpandIn,
+    user: AuthedUser = Depends(current_user),
+    settings: Settings = Depends(get_settings),
+):
+    try:
+        words = json.loads(
+            await get_provider(settings).generate([{"text": body.word}], EXPAND_PROMPT, json_mode=True, max_tokens=600)
+        )
+        return {"words": [str(w)[:30] for w in words][:12]}
+    except (ProviderError, ValueError, TypeError):
+        return {"words": []}

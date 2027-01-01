@@ -77,6 +77,7 @@ fun MemoryScreen(onClose: () -> Unit) {
                     .padding(horizontal = 22.dp, vertical = 13.dp),
             )
             if (note.isNotEmpty()) Text(note, color = Manor.IvorySoft, fontSize = 14.sp)
+            WhatsAppFolder()
             chats.forEach { chat ->
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Manor.Panel).padding(16.dp),

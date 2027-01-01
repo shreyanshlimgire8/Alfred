@@ -87,6 +87,8 @@ class LiveSession(
     @Volatile private var leaveBy = 0L
     /** After a chat has been read aloud to the model, nothing is done on its say-so. */
     @Volatile private var readChat = false
+    @Volatile private var held = ""
+    @Volatile private var spokeSinceHeld = false
 
     /**
      * Runs the conversation; blocks until it is over. Returns false if live voice could not start, so that the
@@ -210,6 +212,7 @@ class LiveSession(
             heard.setLength(0)
         }
         content["inputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.let {
+            spokeSinceHeld = true
             if (answering) {
                 answering = false
                 heard.setLength(0)
@@ -250,11 +253,15 @@ class LiveSession(
                         put("chat", found.ifEmpty { "No imported chat matches that name." })
                     }
                 }
-                if (readChat) {
+                // Chat text is other people's words, so an action then needs the user's own yes.
+                if (readChat && !(held == name && spokeSinceHeld)) {
+                    held = name
+                    spokeSinceHeld = false
                     return@runBlocking buildJsonObject {
-                        put("error", "Actions are off after reading a chat. Ask the user to start a new conversation.")
+                        put("error", "Tell the user exactly what you will do and ask them to confirm. Call again only after they say yes.")
                     }
                 }
+                held = ""
                 val checked = api.liveTool(name, args)
                 val action = checked["action"]?.jsonObject
                 val name0 = action?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()

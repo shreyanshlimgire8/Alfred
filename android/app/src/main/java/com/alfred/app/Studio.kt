@@ -69,13 +69,17 @@ object MediaStudy {
     fun waiting(context: Context, chat: String): List<File> {
         val folder = File(context.filesDir, "media/" + chat.replace(Regex("[^\\p{L}\\p{N} _-]"), "_"))
         val done = MediaMemory.notes(context, chat)
-        return folder.listFiles().orEmpty()
-            .filter { it.extension.lowercase() in TYPES && it.name !in done && it.length() in 1..3_000_000 }
+        return Gallery.files(context, chat).values
+            .filter { it.extension.lowercase() in TYPES && it.name !in done && it.length() > 0 && (it.length() <= 3_000_000 || Frames.needed(it)) }
             .sortedByDescending { it.lastModified() }
     }
 
     /** Throws when the server says no. */
     suspend fun describe(context: Context, chat: String, file: File) = withContext(Dispatchers.IO) {
+        if (Frames.needed(file)) {
+            Frames.study(context, chat, file)
+            return@withContext
+        }
         val store = SessionStore(context)
         val server = store.loadServer() ?: error("No server is set up.")
         var session = store.load() ?: error("Sign in first.")
@@ -146,10 +150,11 @@ class LearnJob : JobService() {
         fun schedule(context: Context) {
             runCatching {
                 val jobs = context.getSystemService(JobScheduler::class.java)
-                if (jobs.getPendingJob(42) != null) return
+                jobs.cancel(42)
+                if (jobs.getPendingJob(43) != null) return
                 jobs.schedule(
-                    JobInfo.Builder(42, ComponentName(context, LearnJob::class.java))
-                        .setRequiresCharging(true)
+                    JobInfo.Builder(43, ComponentName(context, LearnJob::class.java))
+                        .setRequiresBatteryNotLow(true)
                         .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                         .setPeriodic(24L * 60 * 60 * 1000)
                         .build(),
@@ -223,8 +228,7 @@ fun Slideshow(chat: String) {
     if (!open) return
     val photos by produceState(emptyList<File>(), chat) {
         value = withContext(Dispatchers.IO) {
-            val all = MediaMemory.pictures(context, chat).reversed() // oldest first
-            if (all.size <= 40) all else (0 until 40).map { all[it * all.size / 40] }
+            MemoryVideo.curated(context, chat)
         }
     }
     var index by remember { mutableStateOf(0) }
@@ -249,6 +253,11 @@ fun Slideshow(chat: String) {
                         modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom },
                     )
                 }
+            }
+            if (photos.isEmpty()) {
+                Text("No photos of people yet. Analyse this chat's photos on the Memory screen.", color = Manor.Gold, modifier = Modifier.padding(28.dp))
+            } else {
+                ShareVideo(chat, Modifier.align(Alignment.BottomCenter))
             }
             Text(
                 "\u2715  Close", color = Manor.Gold, fontSize = 15.sp,

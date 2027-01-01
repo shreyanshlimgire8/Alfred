@@ -164,7 +164,7 @@ private fun DayCard(icon: String, label: String, value: String, onClick: () -> U
     val shape = RoundedCornerShape(18.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(Manor.Panel).border(1.dp, Manor.Hairline, shape)
-            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+            .pressable(onClick).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LineIcon(icon, Manor.Gold, 20.dp)

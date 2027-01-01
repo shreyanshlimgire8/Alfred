@@ -100,6 +100,14 @@ object ActionExecutor {
             "amazon" -> "https://www.amazon.in/s?k=$q"
             "flipkart" -> "https://www.flipkart.com/search?q=$q"
             "instagram" -> "https://www.instagram.com/explore/search/keyword/?q=$q"
+            "zomato" -> "https://www.zomato.com/search?q=$q"
+            "swiggy" -> "https://www.swiggy.com/search?query=$q"
+            "telegram" -> "tg://msg?text=$q"
+            "linkedin" -> "https://www.linkedin.com/search/results/all/?keywords=$q"
+            "reddit" -> "https://www.reddit.com/search/?q=$q"
+            "x" -> "https://x.com/search?q=$q"
+            "github" -> "https://github.com/search?q=$q"
+            "netflix" -> "https://www.netflix.com/search?q=$q"
             "gmail" -> return Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:?body=$q"))
             "keep" -> return note("com.google.android.keep")
             else -> "https://www.google.com/search?q=$q"

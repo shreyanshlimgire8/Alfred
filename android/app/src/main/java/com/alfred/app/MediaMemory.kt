@@ -178,7 +178,7 @@ object MediaMemory {
         val chats = ChatMemory.chats(context)
         val chat = chats.firstOrNull { c -> c.name.lowercase().split(SPLIT).any { it.length >= 3 && it in words && it !in SKIP } }
             ?: chats.singleOrNull() ?: return null
-        val files = folder(context, chat.name).listFiles()?.associateBy { it.name } ?: emptyMap()
+        val files = Gallery.files(context, chat.name)
         if (files.isEmpty()) return null
         val wanted = when {
             words.any { it.startsWith("video") } -> setOf("mp4", "3gp", "mkv")
@@ -213,7 +213,7 @@ object MediaMemory {
             val talk = (rows.subList(maxOf(0, i - 2), minOf(rows.size, i + 3)).joinToString(" ") { it.third } + " " + name)
                 .lowercase()
             val score = strong.sumOf { term ->
-                val forms = SAME[term.removeSuffix("s")] ?: listOf(term.removeSuffix("s"))
+                val forms = (SAME[term.removeSuffix("s")] ?: listOf(term.removeSuffix("s"))) + Meaning.words(context, term)
                 (if (forms.any { it in note }) 10 else 0) + (if (forms.any { it in talk }) 1 else 0)
             }
             found.add(score to "[[media:${file.path}|${row.first.take(10)}, ${row.second}]]")
@@ -244,7 +244,7 @@ object MediaMemory {
     }
 
     fun pictures(context: Context, chat: String): List<File> =
-        folder(context, chat).listFiles()?.filter { it.extension.lowercase() in PICTURES }.orEmpty()
+        Gallery.files(context, chat).values.filter { it.extension.lowercase() in PICTURES }
             .sortedByDescending { it.name }
 
     /** Describes a few pictures in one request and saves the words. Throws when the server says no. */

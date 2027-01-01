@@ -164,7 +164,7 @@ object ChatMemory {
         if (lines.sumOf { it.length + 1 } > MAX_CHARS) {
             // Too long to send whole: first the places that mention the words, then the newest.
             val nameWords = chat.name.lowercase().split(SPLIT).toSet()
-            val terms = words.filter { it.length >= 3 && it !in STOP && it !in nameWords }.distinct().take(8)
+            val terms = words.filter { it.length >= 3 && it !in STOP && it !in nameWords }.distinct().take(8).let { found -> found + found.flatMap { Meaning.words(context, it) } }
             lines.indices
                 .map { i -> i to terms.count { it in lines[i].lowercase() } }
                 .filter { it.second > 0 }
