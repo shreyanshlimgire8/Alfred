@@ -132,6 +132,7 @@ private fun greeting(name: String): String {
 
 @Composable
 fun ChatScreen(vm: AlfredViewModel, onOpenVoiceLab: () -> Unit, onOpenSettings: () -> Unit) {
+    FirstRun()
     val s = vm.state
     val ctx = LocalContext.current
     var renameTarget by remember { mutableStateOf<ConversationSummary?>(null) }
@@ -225,6 +226,8 @@ fun ChatContent(view: ChatView, actions: ChatActions, drawer: DrawerState = reme
     if (memory) MemoryScreen { memory = false }
     var projects by rememberSaveable { mutableStateOf(false) }
     if (projects) ProjectsScreen { projects = false }
+    var phone by rememberSaveable { mutableStateOf(false) }
+    if (phone) PhoneSetup { phone = false }
     var editing by remember(view.activeId) { mutableStateOf<Int?>(null) }
     var file by remember { mutableStateOf<Attachment?>(null) }
     var problem by remember { mutableStateOf("") }
@@ -262,6 +265,7 @@ fun ChatContent(view: ChatView, actions: ChatActions, drawer: DrawerState = reme
                 DrawerItem("Show me how", Icons24.GUIDE) { close { text = "Show me how to " } }
                 DrawerItem("Memory", Icons24.SEARCH) { close { memory = true } }
                 DrawerItem("Projects & instructions", Icons24.EDIT) { close { projects = true } }
+                DrawerItem("Set up phone", Icons24.GUIDE) { close { phone = true } }
                 SearchBox(search) { search = it }
                 Row(Modifier.fillMaxWidth().padding(26.dp, 14.dp, 22.dp, 4.dp)) {
                     Text("Chats", fontSize = 13.sp, color = Manor.Muted, modifier = Modifier.weight(1f))

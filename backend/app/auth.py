@@ -31,6 +31,28 @@ def _jwt_exp(token: str) -> float | None:
         return None
 
 
+async def _require_member(user: AuthedUser, settings: Settings) -> None:
+    """Signing up is not enough: the account must be the owner's or on the allowed list."""
+    allowed = {e.strip().lower() for e in settings.allowed_emails.split(",") if e.strip()}
+    if (user.email or "").lower() in allowed:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            r = await client.post(
+                f"{settings.supabase_url.rstrip('/')}/rest/v1/rpc/is_member",
+                headers={"apikey": settings.supabase_anon_key, "Authorization": f"Bearer {user.token}"},
+                json={},
+            )
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="Auth service unreachable")
+    if r.status_code == 404:
+        return  # a database set up before members existed
+    if r.status_code != 200:
+        raise HTTPException(status_code=502, detail="Could not check who may use this server")
+    if r.json() is not True:
+        raise HTTPException(status_code=403, detail="This Alfred belongs to someone else. Set up your own server.")
+
+
 async def current_user(
     request: Request,
     authorization: str = Header(default=""),
@@ -58,6 +80,8 @@ async def current_user(
         raise HTTPException(status_code=401, detail="Invalid or expired token")
     data = r.json()
     user = AuthedUser(id=data["id"], email=data.get("email"), token=token)
+
+    await _require_member(user, settings)
 
     exp = _jwt_exp(token)
     valid_until = min(now + _TTL_SECONDS, exp) if exp else now + _TTL_SECONDS
