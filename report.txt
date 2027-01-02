@@ -1,0 +1,10 @@
+00-welcome: running
+00-chat: running
+00-drawer: running
+00-settings: running
+01-main: running
+02-main-dark: running
+03-share: running
+04-camera: running
+05-after-random-taps: running
+no crashes

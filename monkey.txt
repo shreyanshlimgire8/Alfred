@@ -1,0 +1,211 @@
+  bash arg: -p
+  bash arg: com.alfred.app
+  bash arg: --throttle
+  bash arg: 150
+  bash arg: --pct-syskeys
+  bash arg: 0
+  bash arg: -v
+  bash arg: 600
+args: [-p, com.alfred.app, --throttle, 150, --pct-syskeys, 0, -v, 600]
+ arg: "-p"
+ arg: "com.alfred.app"
+ arg: "--throttle"
+ arg: "150"
+ arg: "--pct-syskeys"
+ arg: "0"
+ arg: "-v"
+ arg: "600"
+data="com.alfred.app"
+arg="--throttle" mCurArgData="null" mNextArg=3 argwas="--throttle" nextarg="150"
+data="150"
+arg="--pct-syskeys" mCurArgData="null" mNextArg=5 argwas="--pct-syskeys" nextarg="0"
+data="0"
+:Monkey: seed=1798865987761 count=600
+:AllowPackage: com.alfred.app
+:IncludeCategory: android.intent.category.LAUNCHER
+:IncludeCategory: android.intent.category.MONKEY
+// Event percentages:
+//   0: 15.306122%
+//   1: 10.204082%
+//   2: 2.0408163%
+//   3: 15.306122%
+//   4: -0.0%
+//   5: -0.0%
+//   6: 25.510204%
+//   7: 15.306122%
+//   8: -0.0%
+//   9: 2.0408163%
+//   10: 1.0204082%
+//   11: 13.265306%
+:Switch: #Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;component=com.alfred.app/.CameraActivity;end
+    // Allowing start of Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=com.alfred.app/.CameraActivity } in package com.alfred.app
+    // Rejecting start of Intent { act=android.media.action.IMAGE_CAPTURE cmp=com.android.camera2/com.android.camera.CaptureActivity } in package com.android.camera2
+:Sending Touch (ACTION_DOWN): 0:(716.0,181.0)
+:Sending Touch (ACTION_UP): 0:(719.11035,183.16699)
+:Sending Touch (ACTION_DOWN): 0:(894.0,1617.0)
+:Sending Touch (ACTION_UP): 0:(967.2744,1565.7617)
+:Sending Trackball (ACTION_MOVE): 0:(2.0,4.0)
+:Sending Touch (ACTION_DOWN): 0:(869.0,344.0)
+:Sending Touch (ACTION_UP): 0:(859.3076,352.04004)
+:Sending Trackball (ACTION_MOVE): 0:(-1.0,0.0)
+:Sending Touch (ACTION_DOWN): 0:(299.0,663.0)
+:Sending Touch (ACTION_UP): 0:(297.3086,644.90137)
+:Sending Touch (ACTION_DOWN): 0:(139.0,513.0)
+:Sending Touch (ACTION_UP): 0:(253.33105,549.0762)
+:Sending Touch (ACTION_DOWN): 0:(423.0,344.0)
+:Sending Touch (ACTION_UP): 0:(422.96387,336.23047)
+:Sending Trackball (ACTION_MOVE): 0:(1.0,-4.0)
+:Sending Trackball (ACTION_MOVE): 0:(0.0,4.0)
+:Sending Trackball (ACTION_UP): 0:(0.0,0.0)
+    // Rejecting start of Intent { act=android.media.action.IMAGE_CAPTURE cmp=com.android.camera2/com.android.camera.CaptureActivity } in package com.android.camera2
+    //[calendar_time:2027-01-02 03:26:17.517  system_uptime:121273]
+    // Sending event #100
+:Sending Trackball (ACTION_MOVE): 0:(3.0,-5.0)
+:Sending Trackball (ACTION_MOVE): 0:(-3.0,-3.0)
+:Sending Trackball (ACTION_MOVE): 0:(-2.0,-2.0)
+:Sending Touch (ACTION_DOWN): 0:(1041.0,25.0)
+:Sending Touch (ACTION_UP): 0:(1046.5264,26.317383)
+:Sending Touch (ACTION_DOWN): 0:(158.0,140.0)
+:Sending Touch (ACTION_UP): 0:(110.118164,106.87109)
+:Sending Touch (ACTION_DOWN): 0:(298.0,720.0)
+:Sending Touch (ACTION_UP): 0:(298.41406,708.2656)
+:Sending Touch (ACTION_DOWN): 0:(616.0,1260.0)
+:Sending Touch (ACTION_UP): 0:(562.4834,1220.9502)
+:Sending Trackball (ACTION_MOVE): 0:(3.0,2.0)
+:Sending Touch (ACTION_DOWN): 0:(440.0,140.0)
+:Sending Touch (ACTION_UP): 0:(428.9795,125.487305)
+:Sending Trackball (ACTION_MOVE): 0:(3.0,1.0)
+:Sending Touch (ACTION_DOWN): 0:(515.0,334.0)
+:Sending Touch (ACTION_UP): 0:(518.85547,335.76953)
+:Switch: #Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;component=com.alfred.app/.MainActivity;end
+    // Allowing start of Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=com.alfred.app/.MainActivity } in package com.alfred.app
+:Sending Touch (ACTION_DOWN): 0:(1034.0,198.0)
+    // Injection Failed
+    // Injection Failed
+    // Injection Failed
+    // Injection Failed
+:Sending Touch (ACTION_UP): 0:(1018.83984,209.55176)
+    // Injection Failed
+    //[calendar_time:2027-01-02 03:26:20.400  system_uptime:124148]
+    // Sending event #200
+    //[calendar_time:2027-01-02 03:26:20.550  system_uptime:124299]
+    // Sending event #200
+:Sending Touch (ACTION_DOWN): 0:(1.0,1451.0)
+    // Injection Failed
+:Sending Touch (ACTION_UP): 0:(5.3691406,1452.6016)
+    // Injection Failed
+:Sending Touch (ACTION_DOWN): 0:(521.0,962.0)
+:Sending Touch (ACTION_UP): 0:(549.5713,873.12695)
+:Sending Trackball (ACTION_MOVE): 0:(4.0,-4.0)
+:Sending Touch (ACTION_DOWN): 0:(96.0,357.0)
+:Sending Touch (ACTION_UP): 0:(99.04883,347.4961)
+:Sending Touch (ACTION_DOWN): 0:(390.0,1388.0)
+:Sending Touch (ACTION_UP): 0:(389.54883,1383.7617)
+:Sending Touch (ACTION_DOWN): 0:(953.0,1665.0)
+:Sending Touch (ACTION_UP): 0:(959.46387,1648.2852)
+:Sending Trackball (ACTION_MOVE): 0:(2.0,2.0)
+:Sending Touch (ACTION_DOWN): 0:(366.0,1876.0)
+:Sending Touch (ACTION_UP): 0:(366.8672,1876.584)
+:Sending Touch (ACTION_DOWN): 0:(976.0,363.0)
+:Sending Touch (ACTION_UP): 0:(979.2012,363.03613)
+:Switch: #Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;component=com.alfred.app/.MainActivity;end
+    // Allowing start of Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=com.alfred.app/.MainActivity } in package com.alfred.app
+:Sending Touch (ACTION_DOWN): 0:(139.0,1362.0)
+:Sending Touch (ACTION_UP): 0:(144.61328,1363.9111)
+:Sending Touch (ACTION_DOWN): 0:(473.0,1792.0)
+:Sending Touch (ACTION_UP): 0:(459.1748,1800.54)
+:Sending Touch (ACTION_DOWN): 0:(661.0,747.0)
+:Sending Touch (ACTION_UP): 0:(663.4248,752.3926)
+    //[calendar_time:2027-01-02 03:26:27.808  system_uptime:131556]
+    // Sending event #300
+    //[calendar_time:2027-01-02 03:26:27.958  system_uptime:131707]
+    // Sending event #300
+:Sending Trackball (ACTION_MOVE): 0:(-3.0,4.0)
+:Sending Touch (ACTION_DOWN): 0:(684.0,229.0)
+:Sending Touch (ACTION_UP): 0:(664.7666,224.48828)
+:Sending Trackball (ACTION_MOVE): 0:(-5.0,1.0)
+:Sending Trackball (ACTION_MOVE): 0:(1.0,4.0)
+:Sending Trackball (ACTION_MOVE): 0:(-1.0,-5.0)
+:Sending Touch (ACTION_DOWN): 0:(849.0,76.0)
+:Sending Touch (ACTION_UP): 0:(842.88574,70.56348)
+:Sending Touch (ACTION_DOWN): 0:(575.0,1554.0)
+:Sending Touch (ACTION_UP): 0:(577.99316,1556.6396)
+:Sending Touch (ACTION_DOWN): 0:(657.0,1709.0)
+:Sending Touch (ACTION_UP): 0:(624.87305,1631.0273)
+:Sending Touch (ACTION_DOWN): 0:(791.0,1669.0)
+:Sending Touch (ACTION_UP): 0:(790.8994,1667.3057)
+:Sending Touch (ACTION_DOWN): 0:(255.0,529.0)
+:Sending Touch (ACTION_UP): 0:(291.43945,602.2324)
+:Switch: #Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;component=com.alfred.app/.CameraActivity;end
+    // Allowing start of Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=com.alfred.app/.CameraActivity } in package com.alfred.app
+    // Rejecting start of Intent { act=android.media.action.IMAGE_CAPTURE cmp=com.android.camera2/com.android.camera.CaptureActivity } in package com.android.camera2
+:Sending Touch (ACTION_DOWN): 0:(769.0,1985.0)
+    // Injection Failed
+    // Injection Failed
+    // Injection Failed
+    // Injection Failed
+    // Injection Failed
+:Sending Touch (ACTION_UP): 0:(804.375,2024.1523)
+    // Injection Failed
+:Sending Trackball (ACTION_MOVE): 0:(-3.0,-3.0)
+    //[calendar_time:2027-01-02 03:26:31.601  system_uptime:135350]
+    // Sending event #400
+:Switch: #Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;component=com.alfred.app/.CameraActivity;end
+    // Allowing start of Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=com.alfred.app/.CameraActivity } in package com.alfred.app
+    // Rejecting start of Intent { act=android.media.action.IMAGE_CAPTURE cmp=com.android.camera2/com.android.camera.CaptureActivity } in package com.android.camera2
+:Sending Touch (ACTION_DOWN): 0:(163.0,915.0)
+    // Injection Failed
+:Sending Touch (ACTION_UP): 0:(164.21289,905.1904)
+    // Injection Failed
+    // Rejecting start of Intent { act=android.media.action.IMAGE_CAPTURE cmp=com.android.camera2/com.android.camera.CaptureActivity } in package com.android.camera2
+:Sending Trackball (ACTION_MOVE): 0:(0.0,-1.0)
+    // Rejecting start of Intent { act=android.media.action.IMAGE_CAPTURE cmp=com.android.camera2/com.android.camera.CaptureActivity } in package com.android.camera2
+:Sending Trackball (ACTION_MOVE): 0:(1.0,-5.0)
+:Sending Trackball (ACTION_MOVE): 0:(-5.0,-2.0)
+:Sending Touch (ACTION_DOWN): 0:(675.0,1703.0)
+:Sending Touch (ACTION_UP): 0:(672.834,1697.7773)
+:Sending Touch (ACTION_DOWN): 0:(654.0,1154.0)
+:Sending Touch (ACTION_UP): 0:(651.7676,1151.0195)
+:Sending Flip keyboardOpen=false
+Got IOException performing flipjava.io.FileNotFoundException: /dev/input/event0: open failed: EACCES (Permission denied)
+    // Injection Failed
+:Sending Touch (ACTION_DOWN): 0:(867.0,2025.0)
+:Sending Touch (ACTION_UP): 0:(866.4463,2025.0391)
+:Sending Trackball (ACTION_MOVE): 0:(-3.0,4.0)
+    // Rejecting start of Intent { act=android.media.action.IMAGE_CAPTURE cmp=com.android.camera2/com.android.camera.CaptureActivity } in package com.android.camera2
+:Sending Touch (ACTION_DOWN): 0:(165.0,978.0)
+:Sending Touch (ACTION_UP): 0:(175.52637,950.1006)
+:Sending Touch (ACTION_DOWN): 0:(760.0,1483.0)
+:Sending Touch (ACTION_UP): 0:(813.10254,1426.4512)
+    // Rejecting start of Intent { act=android.media.action.IMAGE_CAPTURE cmp=com.android.camera2/com.android.camera.CaptureActivity } in package com.android.camera2
+    // Rejecting start of Intent { act=android.media.action.IMAGE_CAPTURE cmp=com.android.camera2/com.android.camera.CaptureActivity } in package com.android.camera2
+:Sending Touch (ACTION_DOWN): 0:(176.0,1225.0)
+    //[calendar_time:2027-01-02 03:26:35.936  system_uptime:139685]
+    // Sending event #500
+:Sending Touch (ACTION_UP): 0:(162.72461,1189.2334)
+:Sending Touch (ACTION_DOWN): 0:(54.0,815.0)
+:Sending Touch (ACTION_UP): 0:(0.0,822.8418)
+:Sending Touch (ACTION_DOWN): 0:(157.0,1792.0)
+:Sending Touch (ACTION_UP): 0:(138.05176,1782.1748)
+:Sending Touch (ACTION_DOWN): 0:(765.0,1136.0)
+:Sending Touch (ACTION_UP): 0:(778.48535,1147.4043)
+:Sending Trackball (ACTION_MOVE): 0:(-5.0,-2.0)
+    // Rejecting start of Intent { act=android.media.action.IMAGE_CAPTURE cmp=com.android.camera2/com.android.camera.CaptureActivity } in package com.android.camera2
+    // Rejecting start of Intent { act=android.media.action.IMAGE_CAPTURE cmp=com.android.camera2/com.android.camera.CaptureActivity } in package com.android.camera2
+:Sending Trackball (ACTION_MOVE): 0:(4.0,-1.0)
+:Sending Touch (ACTION_DOWN): 0:(87.0,1393.0)
+:Sending Touch (ACTION_UP): 0:(66.166016,1414.956)
+:Sending Touch (ACTION_DOWN): 0:(320.0,2097.0)
+:Sending Touch (ACTION_UP): 0:(313.56934,2102.335)
+:Sending Touch (ACTION_DOWN): 0:(245.0,1352.0)
+:Sending Touch (ACTION_UP): 0:(241.15723,1394.9014)
+:Sending Touch (ACTION_DOWN): 0:(200.0,882.0)
+:Sending Touch (ACTION_UP): 0:(189.55469,882.3164)
+:Sending Trackball (ACTION_MOVE): 0:(0.0,-1.0)
+    // Rejecting start of Intent { act=android.media.action.IMAGE_CAPTURE cmp=com.android.camera2/com.android.camera.CaptureActivity } in package com.android.camera2
+:Sending Trackball (ACTION_MOVE): 0:(-2.0,1.0)
+Events injected: 600
+:Sending rotation degree=0, persist=false
+:Dropped: keys=0 pointers=15 trackballs=0 flips=1 rotations=0
+## Network stats: elapsed time=26591ms (0ms mobile, 0ms wifi, 26591ms not connected)
+// Monkey finished
