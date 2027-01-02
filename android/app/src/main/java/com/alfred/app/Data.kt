@@ -108,7 +108,7 @@ object Http {
     val jsonMedia = "application/json".toMediaType()
     private val client = OkHttpClient.Builder()
         .callTimeout(90, TimeUnit.SECONDS) // free hosting can take a while to wake up
-        .addInterceptor { chain -> chain.proceed(ClientHints.decorate(chain.request())) }
+        .addInterceptor { chain -> chain.proceed(Keys.addTo(ClientHints.decorate(chain.request()))) }
         .build()
 
     /** For streamed replies: no overall deadline, but fail if the stream goes quiet. */
@@ -262,6 +262,20 @@ class AuthRepository(private val store: SessionStore) {
 
     /** Returns null when the project requires email confirmation before the first sign-in. */
     suspend fun signUp(email: String, password: String): Session? {
+        // The server makes a ready-to-use account and refuses people who were not invited.
+        val made = Http.execute(
+            Request.Builder().url(server().backendUrl + "/signup").post(
+                buildJsonObject {
+                    put("email", email)
+                    put("password", password)
+                }.toString().toRequestBody(Http.jsonMedia),
+            ).build(),
+        )
+        if (made.first in 200..299) return signIn(email, password)
+        if (made.first != 404 && made.first != 501) {
+            val why = runCatching { org.json.JSONObject(made.second).getString("detail") }.getOrDefault("Could not sign up.")
+            throw ApiException(made.first, why)
+        }
         val (code, text) = Http.execute(post("/auth/v1/signup", credentials(email, password)))
         if (code !in 200..299) throw ApiException(code, errorMessage(text))
         return parse(text, email)

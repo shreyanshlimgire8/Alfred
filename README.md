@@ -9,13 +9,13 @@ An Android personal AI assistant that **you host yourself**. Nothing is shared: 
 
 Status: **Milestone 1** - connect-to-your-server setup, Supabase sign-in, text chat, saved conversations, per-account assistant customisation. No wake word, calls, email or other integrations yet.
 
-## Set up your own copy (three steps, from a phone browser)
+## Set up your own private Alfred
 
-1. **Database:** create a free project at supabase.com, open **SQL Editor**, paste all of `supabase/setup.sql` and run it. Under **Authentication > Providers > Email**, turn off *Confirm email*.
-2. **Server:** get a free Gemini key in Google AI Studio, then tap [Deploy with Vercel](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fshreyanshlimgire8%2FAlfred&root-directory=backend&env=SUPABASE_URL,SUPABASE_ANON_KEY,GEMINI_API_KEY). It asks for your Supabase *Project URL*, *anon* key (both under Project Settings > API) and the Gemini key.
-3. **App:** install the APK (Releases page, or the latest CI run under Actions), enter your server address, and create your account. The app then walks you through phone permissions.
+1. **[Set up my server](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fshreyanshlimgire8%2FAlfred&root-directory=backend&project-name=alfred&stores=%5B%7B%22type%22%3A%22integration%22%2C%22integrationSlug%22%3A%22supabase%22%2C%22productSlug%22%3A%22supabase%22%7D%5D)**: sign in to Vercel with GitHub, accept the free Supabase database and press Deploy. Vercel puts a copy of Alfred in your own GitHub and gives you a server address. There is nothing to copy or paste.
+2. Install the APK, enter your server address and create your account. The first account is the owner.
+3. Paste a free Gemini key from aistudio.google.com on the setup screen, and allow the permissions you want.
 
-The first account owns the server; others are refused. To let someone else in, set `ALLOWED_EMAILS` (comma separated) in Vercel and redeploy. Once everyone has signed up you can also turn off new sign-ups in Supabase.
+Nobody else can create an account on your server unless you invite their email (menu, **Keys & people**).
 
 ## Privacy model
 - The Supabase *anon* key is designed to be public; row-level security restricts every row to its owner.

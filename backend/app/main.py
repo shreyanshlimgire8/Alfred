@@ -14,7 +14,10 @@ from pydantic import BaseModel, Field
 
 from .actions import TOOL_DECLARATIONS, validate_action
 from .ai import ChatMessage, ProviderError, Status, TextDelta, ToolCall, get_provider
+from . import config
+from .accounts import router as accounts_router
 from .actions import _S, _tool
+from .setup_db import ensure_schema
 from .ai.base import Thought
 from .auth import AuthedUser, current_user
 from .assist import router as assist_router
@@ -27,6 +30,31 @@ log = logging.getLogger("alfred")
 
 app = FastAPI(title="Alfred API", version="0.6.0")
 
+class _Setup:
+    """Takes the AI keys the app sends, and prepares a brand new database."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            headers = dict(scope["headers"])
+            keys = {}
+            for header, name in ((b"x-alfred-gemini-key", "gemini_api_key"), (b"x-alfred-tavily-key", "tavily_api_key")):
+                value = headers.get(header, b"").decode("ascii", "ignore").strip()
+                if value:
+                    keys[name] = value[:200]
+            config.KEYS.set(keys)
+            try:
+                url = config.base_settings().postgres_url_non_pooling
+            except ValueError:
+                url = ""
+            await ensure_schema(url)
+        await self.inner(scope, receive, send)
+
+
+app.add_middleware(_Setup)
+app.include_router(accounts_router)
 app.include_router(assist_router)
 app.include_router(chat_reply_router)
 

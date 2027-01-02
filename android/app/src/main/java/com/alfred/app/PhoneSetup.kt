@@ -82,6 +82,7 @@ fun PhoneSetup(onClose: () -> Unit) {
         ) {
             Text("Set up your phone", fontFamily = Serif, fontSize = 30.sp, color = Manor.Ivory)
             Text("Tap each one you want. Skip any you don't; Alfred works without them.", color = Manor.Muted, fontSize = 14.sp)
+            KeyFields()
             Step("Microphone, calendar, contacts, location, notifications", "To hear you and know your day", basic) {
                 ask.launch(wanted.toTypedArray())
             }
