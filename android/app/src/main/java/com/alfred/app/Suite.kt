@@ -182,7 +182,7 @@ object Meaning {
 object Frames {
     fun needed(file: File): Boolean {
         val type = file.extension.lowercase()
-        return type == "mp4" || (type == "pdf" && file.length() > 3_000_000)
+        return type == "mp4" || ((type == "pdf" || type in SoundParts.TYPES) && file.length() > 3_000_000)
     }
 
     private fun encode(bitmap: Bitmap): String {
@@ -223,14 +223,19 @@ object Frames {
     }
 
     fun study(context: Context, chat: String, file: File) {
-        val pictures = of(file)
-        val note = if (pictures.isEmpty()) {
+        val audio = file.extension.lowercase() in SoundParts.TYPES
+        val pictures = if (audio) emptyList() else of(file)
+        val note = if (audio) {
+            SoundParts.notes(context, file).ifEmpty { "a recording that could not be read" }
+        } else if (pictures.isEmpty()) {
             "a file that could not be opened"
         } else {
             val notes = ServerCall.post(context, "/see/batch", JSONObject().put("images", JSONArray(pictures)))
                 .getJSONArray("notes")
             val what = if (file.extension.lowercase() == "pdf") "document pages" else "video scenes"
-            what + ": " + (0 until notes.length()).joinToString("; ") { notes.getString(it) }
+            val said = if (file.extension.lowercase() == "mp4") SoundParts.notes(context, file) else ""
+            what + ": " + (0 until notes.length()).joinToString("; ") { notes.getString(it) } +
+                if (said.isEmpty()) "" else ". Said: $said"
         }
         SQLiteDatabase.openDatabase(context.getDatabasePath("memory.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.execSQL("CREATE TABLE IF NOT EXISTS media2 (chat TEXT, name TEXT, note TEXT, PRIMARY KEY (chat, name))")
